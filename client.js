@@ -1,94 +1,3 @@
-const LEGACY_KEYS = [
-  "setup", "steamId", "steamApiKey", "updateInterval", "friendAllowlist", "borderRadius", "maxFriends", "sortFriends",
-  "scale", "avatarSize", "density", "accent", "panelOpacity", "stateColors", "showTicker", "showLiveDot", "showSessionTimer",
-  "dimOffline", "collapseOffline", "recentOffline", "showGameCapsule", "gameCapsuleSize", "animations", "magicBorder",
-  "showGamePlaytime", "achievementProgress", "gameScore", "topGames"
-];
-
-const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-function deepMerge(base, extra) {
-  const out = { ...base };
-  Object.keys(extra).forEach(key => {
-    out[key] = isPlainObject(out[key]) && isPlainObject(extra[key]) ? deepMerge(out[key], extra[key]) : extra[key];
-  });
-  return out;
-}
-
-function resolveConfig(userConfig, defaults = {}) {
-  const raw = deepMerge(defaults, userConfig);
-  const { account = {}, friends = {}, look = {}, header = {}, games = {} } = raw;
-  const motion = look.motion || "calm";
-  const offline = friends.offline || "collapse";
-  const capsule = games.capsule || "off";
-  const achievements = games.achievements || "off";
-  const score = games.score || {};
-  const top = isPlainObject(games.topGames) ? games.topGames : { enabled: games.topGames === true };
-  const animated = motion !== "off";
-
-  const resolved = {
-    steamId: account.steamId ?? "",
-    steamApiKey: account.steamApiKey ?? "",
-    updateInterval: friends.interval,
-    maxFriends: friends.max,
-    sortFriends: friends.sort,
-    friendAllowlist: friends.allowlist,
-    collapseOffline: offline === "collapse",
-    dimOffline: offline === "collapse" || offline === "dim",
-    hideOffline: offline === "hide",
-    recentOffline: friends.recentOffline,
-    density: look.density,
-    accent: look.accent,
-    scale: look.scale,
-    panelOpacity: look.opacity,
-    borderRadius: look.radius,
-    avatarSize: look.avatar,
-    stateColors: look.colors,
-    motion,
-    animations: {
-      enabled: animated,
-      gamingPulse: animated,
-      slideInOnline: animated,
-      slideOutOffline: animated,
-      slideInDuration: 400,
-      slideOutDuration: 400,
-      fadeInDuration: 300,
-      fadeOutDuration: 300
-    },
-    magicBorder: { enabled: Boolean(look.glow), duration: 10, intensity: 1, blurBase: 4, blurPeak: 8, scalePeak: 1.12 },
-    showTicker: header.ticker,
-    showLiveDot: header.live,
-    showGameCapsule: capsule !== "off",
-    gameCapsuleSize: capsule === "large" ? "large" : "small",
-    achievementProgress: { enabled: achievements !== "off", refreshMinutes: 10, style: achievements === "split" ? "split" : "bar" },
-    showGamePlaytime: games.playtime,
-    showSessionTimer: games.timer,
-    gameScore: {
-      enabled: Boolean(score.enabled),
-      refreshDays: 7,
-      minReviews: score.minReviews,
-      showPercentSign: true,
-      colors: score.colors,
-      thresholds: score.thresholds
-    },
-    topGames: {
-      enabled: Boolean(top.enabled),
-      cycleInterval: top.cycle,
-      rotateInterval: top.rotate,
-      transitionSpeed: Math.round((top.rotate || 4000) / 10)
-    }
-  };
-
-  LEGACY_KEYS.forEach(key => {
-    if (raw[key] === undefined) return;
-    const value = key === "topGames" && typeof raw[key] === "boolean" ? { enabled: raw[key] } : raw[key];
-    resolved[key] = isPlainObject(resolved[key]) && isPlainObject(value) ? deepMerge(resolved[key], value) : value;
-  });
-
-  resolved.setup = raw.setup === true || (!resolved.steamId && !resolved.steamApiKey);
-  return resolved;
-}
-
 const CAROUSEL_CLASSES = ["carousel-active", "carousel-flip-out", "carousel-flip-mid", "carousel-flip-in"];
 const MAX_SLIDES = 4;
 
@@ -126,19 +35,9 @@ class TopGamesCarousel {
     return TopGamesCarousel.waitTicks(this.cycleInterval, this.rotateInterval);
   }
 
-  has(friendId) {
-    return this.states.has(friendId);
-  }
-
-  sync(friend, row) {
-    if (!this.enabled || !friend.inGame || !friend.topGames?.length) {
-      this.stop(friend.id);
-      return;
-    }
-    const existing = this.states.get(friend.id);
-    if (existing && existing.gameId === String(friend.gameId) && existing.wrapper.isConnected) return;
-    const wrapper = row.querySelector(".game-wrapper");
-    if (wrapper) this.start(friend, wrapper);
+  attach(friend, wrapper) {
+    if (this.enabled && friend.inGame && friend.topGames?.length) this.start(friend, wrapper);
+    else this.stop(friend.id);
   }
 
   start(friend, wrapper) {
@@ -149,7 +48,6 @@ class TopGamesCarousel {
     const reference = this.states.values().next().value;
     wrapper.classList.add("carousel-active");
     const state = {
-      gameId: slides[0].id,
       slides,
       slideIndex: 0,
       ticksRemaining: TopGamesCarousel.alignTicks(reference, this.waitTicks),
@@ -158,7 +56,7 @@ class TopGamesCarousel {
     };
     this.states.set(friend.id, state);
     this.preloadNext(state);
-    if (!this.clock) this.clock = setInterval(() => this.tick(), this.rotateInterval);
+    this.resume();
   }
 
   stop(friendId) {
@@ -171,14 +69,20 @@ class TopGamesCarousel {
   }
 
   reset() {
-    this.states.forEach(state => {
-      clearTimeout(state.pendingFlip);
-      state.wrapper.classList.remove(...CAROUSEL_CLASSES);
-    });
+    this.pause();
+    this.states.forEach(state => state.wrapper.classList.remove(...CAROUSEL_CLASSES));
     this.states.clear();
+  }
+
+  pause() {
+    this.states.forEach(state => clearTimeout(state.pendingFlip));
     this.timers.forEach(clearTimeout);
     this.timers.clear();
     this.stopClock();
+  }
+
+  resume() {
+    if (this.states.size && !this.clock) this.clock = setInterval(() => this.tick(), this.rotateInterval);
   }
 
   stopClock() {
@@ -274,6 +178,14 @@ function formatPlaytime(minutes) {
   return `${k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}kh`;
 }
 
+function formatCount(n) {
+  if (n < 1000) return String(n);
+  if (n < 1e6) return `${+(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k`;
+  return `${+(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M`;
+}
+
+const levelHue = (level) => (Math.floor(level / 10) % 10) * 36;
+
 function formatDuration(ms) {
   const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return "<1m";
@@ -301,7 +213,7 @@ function subText(friend, now, showTimer) {
 function gameCellKey(friend) {
   return JSON.stringify([
     friend.game, friend.gameId, friend.gameScore, friend.gamePlaytime,
-    friend.achievementPct, friend.platform, friend.inGame
+    friend.achievementPct, friend.platform, friend.inGame, friend.joinable, (friend.topGames || []).map(g => g.gameId)
   ]);
 }
 
@@ -326,9 +238,12 @@ function el(tag, props = {}, children = []) {
 }
 
 class FriendRows {
-  constructor({ config, carousel, iconUrl, later }) {
+  constructor({ config, iconUrl, later }) {
     this.config = config;
-    this.carousel = carousel;
+    this.carousel = new TopGamesCarousel({
+      settings: config.topGames,
+      capsuleUrl: (gameId) => gameCapsuleUrl(gameId, config.gameCapsuleSize)
+    });
     this.iconUrl = iconUrl;
     this.later = later;
     this.rows = new Map();
@@ -341,6 +256,7 @@ class FriendRows {
   }
 
   mount(tbody, friends) {
+    this.carousel.reset();
     this.rows.clear();
     this.summary = null;
     this.tbody = tbody;
@@ -351,7 +267,6 @@ class FriendRows {
       const row = this.buildRow(friend);
       this.rows.set(friend.id, { row, friend, cellKey: gameCellKey(friend) });
       tbody.appendChild(row);
-      this.carousel.sync(friend, row);
     });
     this.syncSummary(hidden, collapsible);
   }
@@ -397,11 +312,6 @@ class FriendRows {
       }
 
       if (tbody.children[index] !== entry.row) tbody.insertBefore(entry.row, tbody.children[index] || null);
-      if (created) this.carousel.sync(friend, entry.row);
-    });
-
-    shown.forEach(friend => {
-      if (!this.carousel.has(friend.id)) this.carousel.sync(friend, this.rows.get(friend.id).row);
     });
 
     this.syncSummary(hidden, collapsible);
@@ -427,10 +337,15 @@ class FriendRows {
     ));
   }
 
-  settle() {
+  suspend() {
     this.leaving.forEach(row => row.remove());
     this.leaving.clear();
     this.rows.forEach(({ row }) => row.classList.remove("sweep"));
+    this.carousel.pause();
+  }
+
+  resume() {
+    this.carousel.resume();
   }
 
   syncSummary(hidden, collapsible) {
@@ -502,8 +417,15 @@ class FriendRows {
     if (cell && cellKey !== entry.cellKey) {
       entry.cellKey = cellKey;
       this.fillGameCell(cell, friend);
-      this.carousel.sync(friend, row);
       if (friend.game) this.sweep(row);
+    } else if (friend.gamePlayers !== old.gamePlayers) {
+      const badge = row.querySelector(".game-players-badge");
+      if (badge) this.fillPlayers(badge, friend);
+    }
+
+    if (friend.level !== old.level) {
+      const chip = row.querySelector(".tag-level");
+      if (chip) this.fillLevel(chip, friend);
     }
 
     if (friend.inGame !== old.inGame) {
@@ -543,6 +465,9 @@ class FriendRows {
       textContent: friend.name
     });
     const badge = el("span", { className: "tag tag-new", textContent: "NEW" });
+    const nameParts = [nameLink];
+    if (this.config.showSteamLevel) nameParts.push(this.fillLevel(el("span", { className: "tag-level" }), friend));
+    nameParts.push(badge);
     const sub = el("div", { className: "sub" });
     const gameCell = el("td", { className: "game" });
     this.fillGameCell(gameCell, friend);
@@ -551,7 +476,7 @@ class FriendRows {
       el("td", { className: "status-cell" }, [el("span", { className: `status-indicator ${statusClass(friend)}` })]),
       el("td", { className: "avatar" }, [el("img", { src: sanitizeAvatarUrl(friend.avatar), alt: friend.name })]),
       flagCell,
-      el("td", { className: "name" }, [el("div", { className: "name-line" }, [nameLink, badge]), sub]),
+      el("td", { className: "name" }, [el("div", { className: "name-line" }, nameParts), sub]),
       gameCell
     );
     this.setSub(tr, friend, now);
@@ -569,7 +494,9 @@ class FriendRows {
       cell.appendChild(src ? el("img", { className: "platform-icon", src: this.iconUrl(src) }) : el("span", { className: "platform-icon" }));
     }
 
-    cell.appendChild(this.buildGameWrapper(friend));
+    const wrapper = this.buildGameWrapper(friend);
+    cell.appendChild(wrapper);
+    this.carousel.attach(friend, wrapper);
   }
 
   capsuleUrl(gameId) {
@@ -601,7 +528,28 @@ class FriendRows {
     if (this.config.showGamePlaytime && friend.gamePlaytime !== undefined) {
       wrapper.appendChild(el("span", { className: "game-playtime-badge", textContent: formatPlaytime(friend.gamePlaytime) }));
     }
+    if (this.config.showPlayerCount && friend.inGame) {
+      wrapper.appendChild(this.fillPlayers(el("span", { className: "game-players-badge", title: "Playing now" }), friend));
+    }
+    if (this.config.showJoinable && friend.joinable) {
+      wrapper.appendChild(el("span", { className: "tag tag-join", textContent: "JOIN" }));
+    }
     return wrapper;
+  }
+
+  fillPlayers(badge, friend) {
+    badge.hidden = friend.gamePlayers === undefined;
+    if (!badge.hidden) badge.textContent = `👥 ${formatCount(friend.gamePlayers)}`;
+    return badge;
+  }
+
+  fillLevel(chip, friend) {
+    chip.hidden = friend.level === undefined;
+    if (!chip.hidden) {
+      chip.textContent = String(friend.level);
+      chip.style.setProperty("--lv", levelHue(friend.level));
+    }
+    return chip;
   }
 
   buildCapsule(friend, url, target) {
@@ -667,6 +615,27 @@ const STALE_AFTER_FACTOR = 2;
 const STALE_GRACE_MS = 15000;
 const ROLL_MS = 380;
 const ROLL_EASE = "cubic-bezier(.2,.7,.2,1)";
+const MOMENT_TICKS = 2;
+const MAX_MOMENTS = 8;
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function momentText(m) {
+  switch (m.type) {
+    case "session":
+      return `${m.name} played ${m.game} for ${formatDuration(m.minutes * 60000)}${m.partial ? "+" : ""}`;
+    case "achievement":
+      if (m.complete) return `${m.name} completed every achievement in ${m.game}`;
+      if (!m.title) return `${m.name} unlocked ${m.count === 1 ? "an achievement" : plural(m.count, "achievement")} in ${m.game}`;
+      return `${m.name} unlocked "${m.title}"${m.count > 1 ? ` +${m.count - 1} more` : ""} in ${m.game}`;
+    case "milestone":
+      return `${m.name} passed ${m.hours.toLocaleString()}h in ${m.game}`;
+    case "anniversary":
+      return `Friends with ${m.name} for ${plural(m.years, "year")} today`;
+    default:
+      return "";
+  }
+}
 
 function countFriends(friends) {
   const counts = { ingame: 0, online: 0, offline: 0 };
@@ -717,6 +686,10 @@ class Header {
     this.tickerIndex = 0;
     this.tickerSlot = 0;
     this.tickerText = "";
+    this.momentsOn = Boolean(config.moments?.enabled);
+    this.moments = [];
+    this.moment = null;
+    this.momentTicks = 0;
   }
 
   build({ updateAvailable }) {
@@ -760,7 +733,7 @@ class Header {
     this.refs.bar = headerEl("div", "steam-bar", "<i class=\"bar-online\"></i><i class=\"bar-ingame\"></i>");
     root.append(top, pills, this.refs.bar);
 
-    if (this.config.showTicker) {
+    if (this.config.showTicker || this.momentsOn) {
       this.refs.ticker = headerEl("div", "steam-ticker", "<span></span><span></span>");
       root.appendChild(this.refs.ticker);
     }
@@ -773,7 +746,7 @@ class Header {
 
   start() {
     this.stopTimers();
-    if (this.refs.ticker) this.timers.push(setInterval(() => { this.tickerIndex++; this.showTicker(false); }, TICKER_INTERVAL));
+    if (this.refs.ticker) this.timers.push(setInterval(() => this.tick(), TICKER_INTERVAL));
     if (this.refs.live) this.timers.push(setInterval(() => this.renderLive(false), LIVE_INTERVAL));
   }
 
@@ -823,15 +796,32 @@ class Header {
     ).onfinish = () => { if (node.dataset.v === text) node.textContent = text; };
   }
 
+  tick() {
+    if (this.moment && --this.momentTicks > 0) return;
+    this.moment = this.moments.shift() || null;
+    this.momentTicks = MOMENT_TICKS;
+    if (!this.moment) this.tickerIndex++;
+    this.showTicker(false);
+  }
+
+  addMoments(list) {
+    if (!this.momentsOn) return;
+    this.moments = [...this.moments, ...list.filter(m => momentText(m))].slice(-MAX_MOMENTS);
+    if (!this.moment && this.refs.ticker && this.moments.length) this.tick();
+  }
+
   showTicker(instant) {
-    const items = tickerItems(this.friends);
-    const text = items[this.tickerIndex % items.length];
+    const items = this.config.showTicker ? tickerItems(this.friends) : [""];
+    const text = this.moment ? momentText(this.moment) : items[this.tickerIndex % items.length];
+    this.refs.ticker.hidden = !text;
     if (!instant && text === this.tickerText) return;
     this.tickerText = text;
     const spans = this.refs.ticker.children;
     const current = spans[this.tickerSlot];
     const next = spans[1 - this.tickerSlot];
     next.textContent = text;
+    if (this.moment) next.dataset.moment = this.moment.type;
+    else delete next.dataset.moment;
     this.tickerSlot = 1 - this.tickerSlot;
     if (instant || !this.animate) {
       next.style.opacity = 1;
@@ -871,5 +861,5 @@ class Header {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { resolveConfig, TopGamesCarousel, FriendRows, Header, gameCapsuleUrl, sanitizeCountryCode, formatPlaytime, formatDuration, formatAgo, statusClass, gameCellKey, subText, visibleFriends, isFresh, countFriends, tickerItems, connectionState, liveText };
+  module.exports = { TopGamesCarousel, FriendRows, Header, momentText, formatCount, levelHue, gameCapsuleUrl, sanitizeCountryCode, formatPlaytime, formatDuration, formatAgo, statusClass, gameCellKey, subText, visibleFriends, isFresh, countFriends, tickerItems, connectionState, liveText };
 }

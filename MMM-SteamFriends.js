@@ -2,70 +2,13 @@ const ACCENTS = { cyan: "#00c8ff", green: "#00e676", violet: "#a78bfa", amber: "
 const CLOCK_INTERVAL = 30000;
 
 Module.register("MMM-SteamFriends", {
-  defaults: {
-    account: {
-      steamId: "",
-      steamApiKey: ""
-    },
-    friends: {
-      interval: 60000,
-      max: 50,
-      sort: "alphabetic",
-      allowlist: [],
-      offline: "collapse",
-      recentOffline: 3
-    },
-    look: {
-      density: "normal",
-      accent: "cyan",
-      scale: 0.7,
-      opacity: 0.92,
-      radius: "16px",
-      avatar: "medium",
-      colors: {
-        ingame: "#00e676",
-        online: "#38bdf8",
-        away: "#ffb300",
-        busy: "#ff6b35",
-        offline: "#667085"
-      },
-      motion: "calm",
-      glow: false
-    },
-    header: {
-      ticker: true,
-      live: true
-    },
-    games: {
-      capsule: "off",
-      achievements: "off",
-      playtime: false,
-      timer: true,
-      score: {
-        enabled: false,
-        minReviews: 50,
-        colors: { high: "#57cbde", mid: "#a3a3a3", low: "#842c2c" },
-        thresholds: { high: 80, mid: 50 }
-      },
-      topGames: {
-        enabled: false,
-        cycle: 30000,
-        rotate: 4000
-      }
-    }
-  },
-
   start() {
-    this.config = resolveConfig(this.config, this.defaults);
+    this.userConfig = this.config;
+    this.config = resolveSettings(this.userConfig).config;
     this.friends = [];
     this.pendingTimeouts = [];
-    this.carousel = new TopGamesCarousel({
-      settings: this.config.topGames,
-      capsuleUrl: (gameId) => gameCapsuleUrl(gameId, this.config.gameCapsuleSize)
-    });
     this.rows = new FriendRows({
       config: this.config,
-      carousel: this.carousel,
       iconUrl: (file) => this.file(`icons/${file}`),
       later: (fn, delay) => this.trackTimeout(fn, delay)
     });
@@ -74,11 +17,11 @@ Module.register("MMM-SteamFriends", {
     this.updateAvailable = false;
     this.scheduleGlintCycle();
     this.scheduleClock();
-    this.sendSocketNotification("INIT", this.config);
+    this.sendSocketNotification("INIT", this.userConfig);
   },
 
   getScripts() {
-    return [this.file("client.js")];
+    return [this.file("settings.js"), this.file("client.js")];
   },
 
   getStyles() {
@@ -96,6 +39,9 @@ Module.register("MMM-SteamFriends", {
         this.updateFriendsList(previousIds);
         break;
       }
+      case "MOMENTS":
+        this.header.addMoments(payload);
+        break;
       case "POLL_STATUS":
         this.header.setStatus(payload);
         break;
@@ -132,9 +78,8 @@ Module.register("MMM-SteamFriends", {
   suspend() {
     this.pendingTimeouts.forEach(id => clearTimeout(id));
     this.pendingTimeouts = [];
-    this.rows.settle();
+    this.rows.suspend();
     this.steamIconEl?.classList.remove("glinting");
-    this.carousel.reset();
     this.header.stop();
     this.sendSocketNotification("SUSPEND");
   },
@@ -152,6 +97,7 @@ Module.register("MMM-SteamFriends", {
     this.scheduleGlintCycle();
     this.scheduleClock();
     this.header.start();
+    this.rows.resume();
     this.sendSocketNotification("RESUME");
   },
 
@@ -253,7 +199,6 @@ Module.register("MMM-SteamFriends", {
       table.style.setProperty("--magic-scale-peak", this.config.magicBorder.scalePeak);
     }
 
-    this.carousel.reset();
     const tbody = document.createElement("tbody");
     this.rows.mount(tbody, this.friends);
 

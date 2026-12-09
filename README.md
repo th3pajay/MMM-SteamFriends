@@ -5,7 +5,7 @@ MagicMirror module to display Steam friends list with online and in-game status.
 ![MagicMirror](https://img.shields.io/badge/MagicMirror-v2.33.0-blue)
 ![Steam](https://img.shields.io/badge/Steam-Friends-green)
 ![Module](https://img.shields.io/badge/Module-Display-orange)
-![Version](https://img.shields.io/badge/Version-1.5.04-green)
+![Version](https://img.shields.io/badge/Version-1.5.05-green)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 <p align="center">
@@ -39,7 +39,8 @@ Add to `config/config.js`:
       sort: "alphabetic",            // "alphabetic", "recentActivity", "totalPlaytime" (public profiles)
       allowlist: [],                 // Only show these Steam IDs (empty = show all)
       offline: "collapse",           // "collapse" (dimmed + summary row), "dim", "show", "hide"
-      recentOffline: 3               // Offline friends kept visible while collapsed
+      recentOffline: 3,              // Offline friends kept visible while collapsed
+      level: false                   // Steam level chip next to the name (1 call per friend per day)
     },
 
     look: {
@@ -62,7 +63,15 @@ Add to `config/config.js`:
 
     header: {
       ticker: true,                 // Rotating "what is being played" line
-      live: true                    // Live / stale / error indicator
+      live: true,                   // Live / stale / error indicator
+      moments: {                    // Short events shown in the ticker line (set to true for all defaults)
+        enabled: false,
+        sessions: true,             // "zed played Hades II for 3h 12m"
+        achievements: true,         // "amy unlocked "Lord of Cinder" in Elden Ring" (public profile)
+        milestones: true,           // "kai passed 1,000h in Dota 2" (public profile)
+        anniversaries: true,        // "Friends with mo for 8 years today"
+        minSession: 10              // Minutes a session must last to get a recap
+      }
     },
 
     games: {
@@ -70,6 +79,8 @@ Add to `config/config.js`:
       achievements: "off",          // "off", "bar", "split" (needs capsule, public profile)
       playtime: false,              // Hours played in the current game (public profile)
       timer: true,                  // "Playing · 1h 20m", counted from when the mirror first saw the game
+      players: false,               // Live player count of the game (1 call per game per 10 min)
+      joinable: false,              // JOIN chip when the friend is in a joinable lobby
 
       score: {                      // Steam review score badge (extra API calls)
         enabled: false,
@@ -98,6 +109,7 @@ Configs written for earlier versions (flat keys such as `maxFriends`, `showGameC
 
 
 ## Changelog
+- **1.5.05** Moments in the ticker (session recaps, achievement unlocks, playtime milestones, friendship anniversaries); live player count badge, Steam level chip and JOIN chip; settings, poll cycle and carousel restructured into deeper modules; fewer Steam API calls; fix for a crash when a refresh finished after re-init
 - **1.5.03** Header with labelled counters, proportion bar, now-playing ticker and live/stale/error dot; grouped, shorter config (old keys still work); session timer and NEW tag for in-game friends; achievement progress bar; offline friends dimmed with last seen and collapsed to a summary row; rows glide to new positions; calm event-driven motion; CSS-variable theming (accent, state colors, density, panel opacity); in-game friends' sessions, playtime and achievements refresh correctly; fewer Steam API calls
 - **1.4.95** Better polling, no flickering friend list, long game titles scroll not overshoot module
 - **1.4.92** Clickable friend, played game information cells

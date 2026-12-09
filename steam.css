@@ -236,6 +236,7 @@
 
 .steam-ticker {
   position: relative;
+  overflow-x: clip;
   height: 1.25em;
   margin-top: 5px;
   font-size: 0.8rem;
@@ -260,6 +261,20 @@
   border-top: 4.5px solid transparent;
   border-bottom: 4.5px solid transparent;
 }
+
+.steam-ticker span[data-moment] {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.steam-ticker span[data-moment]::before {
+  content: var(--icon);
+  border: 0;
+}
+
+.steam-ticker span[data-moment="session"] { --icon: "⏱"; }
+.steam-ticker span[data-moment="achievement"] { --icon: "🏅"; }
+.steam-ticker span[data-moment="milestone"] { --icon: "⭐"; }
+.steam-ticker span[data-moment="anniversary"] { --icon: "🎂"; }
 
 .steam-table {
   width: 100%;
@@ -564,7 +579,23 @@
   color: #04121a;
 }
 
-.tag[hidden] {
+.tag-level {
+  min-width: 1.6em;
+  padding: 0 3px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.45em;
+  text-align: center;
+  border-radius: 999px;
+  border: 1.5px solid hsl(var(--lv, 0) 70% 62%);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.tag-join {
+  background: var(--c-ingame);
+}
+
+.tag[hidden], .tag-level[hidden], .game-players-badge[hidden] {
   display: none;
 }
 
@@ -759,7 +790,7 @@
   letter-spacing: 0.2px;
 }
 
-.game-playtime-badge {
+.game-playtime-badge, .game-players-badge {
   min-width: 40px;
   padding: 3px 5px;
   font-size: 0.75rem;
