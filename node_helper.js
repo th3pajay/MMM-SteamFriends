@@ -6,30 +6,17 @@ const http = require("http");
 const https = require("https");
 const { networkInterfaces } = require("os");
 const LOCAL_VERSION = require("./package.json").version;
-const { SteamClient, Enrichment, Sessions, toFriend, compareFriends, nextInterval, validate, normalize, chunk } = require("./backend");
+const { SteamClient, FriendFeed } = require("./backend");
+const { resolveSettings } = require("./settings");
 
-const FRIENDS_PER_REQUEST = 100;
 const REQUEST_TIMEOUT = 10000;
-const MAX_CONSECUTIVE_ERRORS = 5;
 
 module.exports = NodeHelper.create({
   start() {
     this.config = null;
-    this.steam = null;
-    this.allowlist = null;
     this.setupActive = false;
     this.setupRouteRegistered = false;
-    this.pollTimer = null;
-    this.lastPayload = null;
-    this.lastChangeTime = Date.now();
-    this.lastOk = 0;
-    this.sessions = new Sessions();
-    this.errorCount = 0;
-    this.fetchInProgress = false;
-    this.refreshing = false;
-    this.friends = [];
-    this.suspended = false;
-    this.enrichment = new Enrichment({
+    this.feed = new FriendFeed({
       dir: __dirname,
       notify: (event, data) => this.sendSocketNotification(event, data)
     });
@@ -41,16 +28,8 @@ module.exports = NodeHelper.create({
     });
   },
 
-  async stop() {
-    this.cancelPoll();
-    await this.enrichment.stop();
-  },
-
-  cancelPoll() {
-    if (!this.pollTimer) return false;
-    clearTimeout(this.pollTimer);
-    this.pollTimer = null;
-    return true;
+  stop() {
+    return this.feed.stop();
   },
 
   async generateQRCode(url) {
@@ -67,17 +46,9 @@ module.exports = NodeHelper.create({
       case "INIT":
         return this.init(payload);
       case "SUSPEND":
-        this.suspended = true;
-        if (this.cancelPoll()) console.log("[MMM-SteamFriends] Polling suspended");
-        return;
+        return this.feed.suspend();
       case "RESUME":
-        this.suspended = false;
-        if (!this.pollTimer && this.config) {
-          await this.fetchFriends();
-          this.schedulePoll();
-          console.log("[MMM-SteamFriends] Polling resumed");
-        }
-        return;
+        return this.feed.resume();
       case "GENERATE_QR":
         this.sendSocketNotification("QR_GENERATED", {
           id: payload.id,
@@ -86,131 +57,30 @@ module.exports = NodeHelper.create({
     }
   },
 
-  async init(payload) {
-    this.cancelPoll();
-
+  async init(userConfig) {
+    await this.feed.stop();
     const saved = await this.loadCredentials();
-    const merged = normalize({ ...payload, ...saved });
+    const { config, errors } = resolveSettings(userConfig, saved);
+    if (errors.length) return this.sendSocketNotification("CONFIG_ERROR", errors.join(" "));
+    this.config = config;
 
-    try {
-      validate(merged);
-    } catch (error) {
-      this.sendSocketNotification("CONFIG_ERROR", error.message);
-      return;
-    }
-
-    this.config = merged;
-    this.steam = null;
-    this.allowlist = merged.friendAllowlist?.length ? new Set(merged.friendAllowlist) : null;
-
-    if (merged.setup && (!merged.steamApiKey || !merged.steamId)) {
+    if (config.setup && (!config.steamApiKey || !config.steamId)) {
       this.setupActive = true;
       if (!this.setupRouteRegistered) {
         this.registerSetupRoutes();
         this.setupRouteRegistered = true;
       }
-      this.sendSocketNotification("SETUP_URL", this.detectSetupUrl());
-      return;
+      return this.sendSocketNotification("SETUP_URL", this.detectSetupUrl());
     }
 
-    if (merged.setup && saved.steamApiKey) {
-      this.sendSocketNotification("SETUP_COMPLETE", { steamId: merged.steamId, steamApiKey: merged.steamApiKey });
+    if (config.setup && saved.steamApiKey) {
+      this.sendSocketNotification("SETUP_COMPLETE", { steamId: config.steamId, steamApiKey: config.steamApiKey });
     }
 
-    await this.enrichment.start(merged);
-    await this.fetchFriends();
-    this.schedulePoll();
+    const key = config.steamApiKey || process.env.STEAM_API_KEY;
+    if (!key) return this.sendSocketNotification("CONFIG_ERROR", "Steam API key not configured. Set account.steamApiKey or STEAM_API_KEY.");
+    await this.feed.start(config, new SteamClient(this.api, key));
     this.checkForUpdate();
-  },
-
-  schedulePoll() {
-    const interval = nextInterval({
-      base: this.config.updateInterval || 60000,
-      errorCount: this.errorCount,
-      sinceChange: Date.now() - this.lastChangeTime
-    });
-    this.cancelPoll();
-    this.sendSocketNotification("POLL_STATUS", { lastOk: this.lastOk, nextIn: interval, ok: this.errorCount === 0 });
-    this.pollTimer = setTimeout(() => {
-      this.fetchFriends()
-        .catch(e => console.error("[MMM-SteamFriends]", e.message))
-        .then(() => { if (!this.suspended) this.schedulePoll(); });
-    }, interval);
-  },
-
-  getSteam() {
-    const key = this.config.steamApiKey || process.env.STEAM_API_KEY;
-    if (!key) throw new Error("Steam API key not configured. Set STEAM_API_KEY environment variable.");
-    if (this.steam?.key !== key) this.steam = new SteamClient(this.api, key);
-    return this.steam;
-  },
-
-  async fetchFriends() {
-    if (this.fetchInProgress) {
-      console.log("[MMM-SteamFriends] Fetch already in progress, skipping");
-      return;
-    }
-    this.fetchInProgress = true;
-
-    try {
-      const steam = this.getSteam();
-      const allIds = await steam.friendIds(this.config.steamId);
-      const ids = this.allowlist ? allIds?.filter(id => this.allowlist.has(id)) : allIds;
-      if (!ids?.length) {
-        if (ids) console.log("[MMM-SteamFriends] No friends found");
-        this.markOk();
-        return this.publish([]);
-      }
-
-      const results = await Promise.allSettled(chunk(ids, FRIENDS_PER_REQUEST).map(batch => steam.players(batch)));
-      const failed = results.filter(r => r.status === "rejected").length;
-      if (failed) throw new Error(`${failed}/${results.length} player requests failed`);
-      this.markOk();
-
-      const friends = results.flatMap(r => r.value.map(p => toFriend(p, this.config.avatarSize)));
-      this.sessions.apply(friends);
-      const pending = this.enrichment.apply(friends);
-      this.publish(friends);
-      if (pending.length && !this.refreshing) this.refreshEnrichment(pending, steam);
-    } catch (error) {
-      this.errorCount++;
-      console.error(`[MMM-SteamFriends] Fetch error (${this.errorCount}/${MAX_CONSECUTIVE_ERRORS}):`, error.message);
-      this.sendSocketNotification("ERROR", {
-        context: "fetchFriends",
-        message: error.message,
-        timestamp: Date.now()
-      });
-    } finally {
-      this.fetchInProgress = false;
-    }
-  },
-
-  markOk() {
-    this.errorCount = 0;
-    this.lastOk = Date.now();
-  },
-
-  publish(friends) {
-    this.friends = friends;
-    friends.sort(compareFriends(this.config.sortFriends));
-    const payload = JSON.stringify(friends);
-    if (payload === this.lastPayload) return;
-    this.lastChangeTime = Date.now();
-    this.lastPayload = payload;
-    this.sendSocketNotification("FRIENDS_UPDATE", friends);
-  },
-
-  async refreshEnrichment(pending, steam) {
-    this.refreshing = true;
-    try {
-      if (!(await this.enrichment.refresh(pending, steam))) return;
-      this.enrichment.apply(this.friends);
-      this.publish(this.friends);
-    } catch (error) {
-      console.error("[MMM-SteamFriends] Enrichment error:", error.message);
-    } finally {
-      this.refreshing = false;
-    }
   },
 
   detectSetupUrl() {
@@ -271,8 +141,9 @@ module.exports = NodeHelper.create({
         return res.json({ ok: false, error: "API key looks too short." });
       }
 
+      const steam = new SteamClient(this.api, steamApiKey);
       try {
-        const players = await new SteamClient(this.api, steamApiKey).players([steamId]);
+        const players = await steam.players([steamId]);
         if (players.length === 0) {
           return res.json({ ok: false, error: "Steam did not return a profile. Check your SteamID." });
         }
@@ -285,14 +156,10 @@ module.exports = NodeHelper.create({
 
       this.setupActive = false;
       await this.saveCredentials(steamId, steamApiKey);
-      this.config.steamId = steamId;
-      this.config.steamApiKey = steamApiKey;
-
-      await this.enrichment.start(this.config);
+      Object.assign(this.config, { steamId, steamApiKey });
       this.sendSocketNotification("SETUP_COMPLETE", { steamId, steamApiKey });
       res.json({ ok: true });
-      await this.fetchFriends();
-      this.schedulePoll();
+      await this.feed.start(this.config, steam);
     });
   },
 
