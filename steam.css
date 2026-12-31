@@ -1,11 +1,4 @@
 .steam-root {
-  --accent: #00c8ff;
-  --op: 0.92;
-  --c-ingame: #00e676;
-  --c-online: #38bdf8;
-  --c-away: #ffb300;
-  --c-busy: #ff6b35;
-  --c-offline: #667085;
   --row-h: 56px;
   --av: 40px;
   --cap-h: 36px;
@@ -15,6 +8,10 @@
   background: linear-gradient(135deg, rgb(20 30 48 / var(--op)) 0%, rgb(36 59 85 / calc(var(--op) - 0.02)) 100%);
   border-radius: 16px;
   text-align: left;
+}
+
+.steam-root [hidden] {
+  display: none !important;
 }
 
 .steam-root.density-compact {
@@ -33,21 +30,21 @@
   --gap: 8px;
 }
 
-.steam-header {
+.steam-root .steam-header {
   padding: 10px 16px 8px;
   background: linear-gradient(135deg, rgb(30 40 58 / calc(var(--op) + 0.05)) 0%, rgb(46 69 95 / var(--op)) 100%);
   border-radius: 16px 16px 0 0;
   border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-.steam-header-top {
+.steam-root .steam-header-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
 }
 
-.steam-header-title {
+.steam-root .steam-header-title {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -57,7 +54,7 @@
   color: rgba(255, 255, 255, 0.95);
 }
 
-.header-update-arrow {
+.steam-root .header-update-arrow {
   display: inline-flex;
   align-items: center;
   color: #00e676;
@@ -68,7 +65,7 @@
   line-height: 1;
 }
 
-.steam-icon {
+.steam-root .steam-icon {
   width: 1.5rem;
   height: 1.5rem;
   color: var(--accent);
@@ -77,7 +74,7 @@
   overflow: hidden;
 }
 
-.steam-icon::after {
+.steam-root .steam-icon::after {
   content: '';
   position: absolute;
   top: -20%;
@@ -94,22 +91,21 @@
   pointer-events: none;
 }
 
-.steam-icon.glinting::after {
-  animation: iconGlint 0.65s ease-in-out forwards;
+.steam-root .steam-icon.glinting::after {
+  animation: steamIconGlint 0.65s ease-in-out forwards;
 }
 
-@keyframes iconGlint {
-  from { transform: translateX(-200%) rotate(25deg); }
-  to   { transform: translateX(400%)  rotate(25deg); }
+@keyframes steamIconGlint {
+  to { transform: translateX(400%) rotate(25deg); }
 }
 
-.steam-icon svg {
+.steam-root .steam-icon svg {
   width: 100%;
   height: 100%;
   display: block;
 }
 
-.steam-live {
+.steam-root .steam-live {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -119,11 +115,7 @@
   color: rgba(255, 255, 255, 0.5);
 }
 
-.steam-live[hidden] {
-  display: none;
-}
-
-.steam-live-dot {
+.steam-root .steam-live-dot {
   position: relative;
   width: 8px;
   height: 8px;
@@ -131,7 +123,7 @@
   background: var(--c-ingame);
 }
 
-.steam-live-dot::after {
+.steam-root .steam-live-dot::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -140,34 +132,34 @@
   opacity: 0;
 }
 
-.steam-live-dot.ping::after {
-  animation: livePing 1.1s var(--ease);
+.steam-root .steam-live-dot.ping::after {
+  animation: steamLivePing 1.1s var(--ease);
 }
 
-.steam-live[data-conn="stale"] .steam-live-dot {
+.steam-root .steam-live[data-conn="stale"] .steam-live-dot {
   background: var(--c-away);
 }
 
-.steam-live[data-conn="error"] {
+.steam-root .steam-live[data-conn="error"] {
   color: #ff8a8c;
 }
 
-.steam-live[data-conn="error"] .steam-live-dot {
+.steam-root .steam-live[data-conn="error"] .steam-live-dot {
   background: #ff4d4f;
 }
 
-@keyframes livePing {
+@keyframes steamLivePing {
   0%   { transform: scale(1); opacity: 0.7; }
   100% { transform: scale(3.2); opacity: 0; }
 }
 
-.steam-pills {
+.steam-root .steam-pills {
   display: flex;
   gap: 8px;
   margin-top: 8px;
 }
 
-.steam-pill {
+.steam-root .steam-pill {
   flex: 1;
   display: flex;
   align-items: center;
@@ -178,44 +170,41 @@
   border-radius: 12px;
 }
 
-.steam-pill i {
+.steam-root .steam-pill i {
   width: 10px;
   height: 10px;
   border-radius: 50%;
   flex: none;
 }
 
-.steam-pill small {
+.steam-root .steam-pill small {
   font-size: 0.68rem;
   letter-spacing: 1.4px;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
 }
 
-.steam-pill b {
-  margin-left: auto;
-  font-size: 1.1rem;
-  font-weight: 700;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.95);
-}
-
-.steam-pill[data-k="ingame"] i  { background: var(--c-ingame); box-shadow: 0 0 8px var(--c-ingame); }
-.steam-pill[data-k="online"] i  { background: var(--c-online); }
-.steam-pill[data-k="offline"] i { background: var(--c-offline); }
-
-.num {
+.steam-root .steam-pill b {
   display: inline-grid;
   overflow: hidden;
   height: 1.15em;
   line-height: 1.15;
+  margin-left: auto;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.95);
 }
 
-.num > span {
+.steam-root .steam-pill[data-k="ingame"] i  { background: var(--c-ingame); box-shadow: 0 0 8px var(--c-ingame); }
+.steam-root .steam-pill[data-k="online"] i  { background: var(--c-online); }
+.steam-root .steam-pill[data-k="offline"] i { background: var(--c-offline); }
+
+.steam-root .steam-pill b > span {
   grid-area: 1 / 1;
 }
 
-.steam-bar {
+.steam-root .steam-bar {
   position: relative;
   height: 4px;
   margin-top: 6px;
@@ -224,17 +213,17 @@
   background: var(--c-offline);
 }
 
-.steam-bar i {
+.steam-root .steam-bar i {
   position: absolute;
   inset: 0;
   transform-origin: left center;
   transition: transform 0.6s var(--ease);
 }
 
-.steam-bar .bar-online { background: var(--c-online); }
-.steam-bar .bar-ingame { background: var(--c-ingame); }
+.steam-root .steam-bar .bar-online { background: var(--c-online); }
+.steam-root .steam-bar .bar-ingame { background: var(--c-ingame); }
 
-.steam-ticker {
+.steam-root .steam-ticker {
   position: relative;
   overflow-x: clip;
   height: 1.25em;
@@ -244,41 +233,93 @@
   color: rgba(255, 255, 255, 0.66);
 }
 
-.steam-ticker span {
+.steam-root .steam-ticker span {
   position: absolute;
   left: 0;
   top: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0;
 }
 
-.steam-ticker span::before {
+.steam-root .steam-ticker span::before {
   content: "";
+  display: inline-block;
+  margin-right: 7px;
   border-left: 7px solid var(--accent);
   border-top: 4.5px solid transparent;
   border-bottom: 4.5px solid transparent;
 }
 
-.steam-ticker span[data-moment] {
+.steam-root .steam-ticker span[data-moment] {
   color: rgba(255, 255, 255, 0.92);
 }
 
-.steam-ticker span[data-moment]::before {
-  content: var(--icon);
+.steam-root .steam-ticker span[data-moment]::before {
+  content: var(--moment-icon);
   border: 0;
 }
 
-.steam-ticker span[data-moment="session"] { --icon: "⏱"; }
-.steam-ticker span[data-moment="achievement"] { --icon: "🏅"; }
-.steam-ticker span[data-moment="milestone"] { --icon: "⭐"; }
-.steam-ticker span[data-moment="anniversary"] { --icon: "🎂"; }
+.steam-root .steam-ticker span[data-moment="session"] { --moment-icon: "⏱"; }
+.steam-root .steam-ticker span[data-moment="achievement"] { --moment-icon: "🏅"; }
+.steam-root .steam-ticker span[data-moment="milestone"] { --moment-icon: "⭐"; }
+.steam-root .steam-ticker span[data-moment="anniversary"] { --moment-icon: "🎂"; }
 
-.steam-table {
+.steam-root .steam-deal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 5px 10px 5px 5px;
+  contain: inline-size;
+  background: rgba(0, 0, 0, 0.24);
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.95);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.steam-root .steam-deal img {
+  height: 34px;
+  border-radius: 4px;
+}
+
+.steam-root .steam-deal div {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.steam-root .steam-deal b, .steam-root .steam-deal small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.95rem;
+}
+
+.steam-root .steam-deal small {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.steam-root .steam-deal i {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #4c6b22;
+  color: #d2f34c;
+  font-size: 0.9rem;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.steam-root .steam-deal strong {
+  font-size: 1rem;
+}
+
+.steam-root .steam-table {
   width: 100%;
-  table-layout: auto;
   border-collapse: separate;
   border-spacing: 0 var(--gap);
   background: rgba(255, 255, 255, 0.08);
@@ -287,12 +328,12 @@
   contain: layout style paint;
 }
 
-.steam-table.magic-border {
+.steam-root .steam-table.magic-border {
   position: relative;
   contain: layout style;
 }
 
-.steam-table.magic-border::before {
+.steam-root .steam-table.magic-border::before {
   content: '';
   position: absolute;
   inset: -3px;
@@ -301,69 +342,25 @@
     rgba(0, 255, 200, 0.4) 0%,
     rgba(0, 120, 255, 0.6) 50%,
     rgba(200, 100, 255, 0.4) 100%);
-  filter: blur(var(--magic-blur-base, 4px));
-  opacity: calc(0.3 * var(--magic-intensity, 1));
+  filter: blur(var(--magic-blur));
   z-index: -1;
   pointer-events: none;
-  animation: secantBorderPulse var(--magic-duration, 10s) infinite cubic-bezier(0.4, 0, 0.8, 1);
-  will-change: transform, filter, opacity;
+  animation: steamSecantBorderPulse calc(var(--magic-duration) / 2) ease-in-out infinite alternate;
+  will-change: transform, opacity;
 }
 
-@keyframes secantBorderPulse {
-  0% {
-    transform: scale(1);
-    filter: blur(var(--magic-blur-base, 4px));
-    opacity: calc(0.3 * var(--magic-intensity, 1));
-  }
-  12.5% {
-    transform: scale(1.02);
-    filter: blur(calc(var(--magic-blur-base, 4px) + 1px));
-    opacity: calc(0.35 * var(--magic-intensity, 1));
-  }
-  25% {
-    transform: scale(1.05);
-    filter: blur(calc(var(--magic-blur-base, 4px) + 2px));
-    opacity: calc(0.45 * var(--magic-intensity, 1));
-  }
-  37.5% {
-    transform: scale(calc(1 + (var(--magic-scale-peak, 1.12) - 1) * 0.7));
-    filter: blur(calc(var(--magic-blur-base, 4px) + (var(--magic-blur-peak, 8px) - var(--magic-blur-base, 4px)) * 0.6));
-    opacity: calc(0.6 * var(--magic-intensity, 1));
-  }
-  50% {
-    transform: scale(var(--magic-scale-peak, 1.12));
-    filter: blur(var(--magic-blur-peak, 8px));
-    opacity: calc(0.8 * var(--magic-intensity, 1));
-  }
-  62.5% {
-    transform: scale(calc(1 + (var(--magic-scale-peak, 1.12) - 1) * 0.7));
-    filter: blur(calc(var(--magic-blur-base, 4px) + (var(--magic-blur-peak, 8px) - var(--magic-blur-base, 4px)) * 0.6));
-    opacity: calc(0.6 * var(--magic-intensity, 1));
-  }
-  75% {
-    transform: scale(1.05);
-    filter: blur(calc(var(--magic-blur-base, 4px) + 2px));
-    opacity: calc(0.45 * var(--magic-intensity, 1));
-  }
-  87.5% {
-    transform: scale(1.02);
-    filter: blur(calc(var(--magic-blur-base, 4px) + 1px));
-    opacity: calc(0.35 * var(--magic-intensity, 1));
-  }
-  100% {
-    transform: scale(1);
-    filter: blur(var(--magic-blur-base, 4px));
-    opacity: calc(0.3 * var(--magic-intensity, 1));
-  }
+@keyframes steamSecantBorderPulse {
+  from { transform: scale(1); opacity: calc(0.3 * var(--magic-intensity)); }
+  to   { transform: scale(var(--magic-scale-peak)); opacity: calc(0.8 * var(--magic-intensity)); }
 }
 
-.row {
+.steam-root .row {
   position: relative;
   background: rgba(20, 30, 40, 0.42);
   height: var(--row-h);
 }
 
-.row::before {
+.steam-root .row::before {
   content: "";
   position: absolute;
   left: 0;
@@ -375,7 +372,7 @@
   pointer-events: none;
 }
 
-.row::after {
+.steam-root .row::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -388,94 +385,85 @@
   pointer-events: none;
 }
 
-.row.sweep {
+.steam-root .row.sweep {
   clip-path: inset(0);
 }
 
-.row.sweep::after {
-  animation: rowSweep 1.3s var(--ease) 1;
+.steam-root .row.sweep::after {
+  animation: steamRowSweep 1.3s var(--ease) 1;
 }
 
-@keyframes rowSweep {
+@keyframes steamRowSweep {
   from { transform: translateX(-110%); opacity: 1; }
   to   { transform: translateX(110%);  opacity: 1; }
 }
 
-.row.fade-in {
-  animation: fadeIn var(--fade-in-duration, 0.3s) ease-out forwards;
-  will-change: opacity, transform;
+.steam-root .row.fade-in {
+  animation: steamFadeIn var(--fade-in-duration) ease-out;
 }
 
-.row.fade-out {
-  animation: fadeOut var(--fade-out-duration, 0.3s) ease-out forwards;
-  will-change: opacity, transform;
+.steam-root .row.fade-out {
+  animation: steamFadeOut var(--fade-out-duration) ease-out forwards;
 }
 
-.row.slide-in {
-  animation: slideIn var(--slide-in-duration, 0.4s) ease-out forwards;
-  will-change: transform, opacity;
+.steam-root .row.slide-in {
+  animation: steamSlideIn var(--slide-in-duration) ease-out;
 }
 
-.row.slide-out {
-  animation: slideOut var(--slide-out-duration, 0.4s) ease-in forwards;
-  will-change: transform, opacity;
+.steam-root .row.slide-out {
+  animation: steamSlideOut var(--slide-out-duration) ease-in forwards;
 }
 
-@keyframes fadeIn {
+@keyframes steamFadeIn {
   from { opacity: 0; transform: translateY(-10px); }
-  to   { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes fadeOut {
-  from { opacity: 1; transform: translateY(0); }
-  to   { opacity: 0; transform: translateY(-10px); }
+@keyframes steamFadeOut {
+  to { opacity: 0; transform: translateY(-10px); }
 }
 
-@keyframes slideIn {
+@keyframes steamSlideIn {
   from { opacity: 0; transform: translateX(-100%); }
-  to   { opacity: 1; transform: translateX(0); }
 }
 
-@keyframes slideOut {
-  from { opacity: 1; transform: translateX(0); }
-  to   { opacity: 0; transform: translateX(100%); }
+@keyframes steamSlideOut {
+  to { opacity: 0; transform: translateX(100%); }
 }
 
-.row.ingame {
+.steam-root .row.ingame {
   background: color-mix(in srgb, var(--c-ingame) 14%, rgba(20, 30, 40, 0.5));
 }
 
-.row.ingame::before {
+.steam-root .row.ingame::before {
   background: var(--c-ingame);
 }
 
-.row.gaming-pulse::before {
-  animation: barBreathe 4.5s ease-in-out infinite;
+.steam-root .row.gaming-pulse::before {
+  animation: steamBarBreathe 4.5s ease-in-out infinite;
 }
 
-@keyframes barBreathe {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.45; }
+@keyframes steamBarBreathe {
+  50% { opacity: 0.45; }
 }
 
-.motion-full .status-indicator.ingame,
-.motion-full .status-indicator.online {
-  animation: barBreathe 3s ease-in-out infinite;
+.steam-root.motion-full .status-indicator.ingame,
+.steam-root.motion-full .status-indicator.online {
+  animation: steamBarBreathe 3s ease-in-out infinite;
 }
 
-.motion-full .steam-icon svg {
-  animation: barBreathe 5s ease-in-out infinite;
+.steam-root.motion-full .steam-icon svg {
+  animation: steamBarBreathe 5s ease-in-out infinite;
 }
 
-.row.dim > td {
-  opacity: 0.55;
+.steam-root .row.dim > td {
+  opacity: 0.7;
 }
 
-.more-row {
+.steam-root .more-row {
   cursor: pointer;
 }
 
-.more-row td {
+.steam-root .more-row td {
   padding: 6px;
   text-align: center;
   font-size: 0.85rem;
@@ -486,20 +474,20 @@
   border-radius: 10px;
 }
 
-.status-cell {
+.steam-root .status-cell {
   padding: 0 12px;
   text-align: center;
   min-width: 40px;
   max-width: 50px;
 }
 
-.avatar {
+.steam-root .avatar {
   min-width: 60px;
   max-width: 70px;
   text-align: center;
 }
 
-.status-indicator {
+.steam-root .status-indicator {
   width: 14px;
   height: 14px;
   border-radius: 50%;
@@ -507,14 +495,16 @@
   background: var(--c-offline);
 }
 
-.status-indicator.online  { background: var(--c-online); box-shadow: 0 0 6px var(--c-online); }
-.status-indicator.ingame  { background: var(--c-ingame); box-shadow: 0 0 8px var(--c-ingame); }
-.status-indicator.busy    { background: var(--c-busy); }
-.status-indicator.away    { background: var(--c-away); }
-.status-indicator.snooze  { background: #8899ff; }
-.status-indicator.offline { background: var(--c-offline); }
+.steam-root .status-indicator.online  { background: var(--c-online); box-shadow: 0 0 6px var(--c-online); }
+.steam-root .status-indicator.ingame  { background: var(--c-ingame); box-shadow: 0 0 8px var(--c-ingame); }
+.steam-root .status-indicator.busy    { background: var(--c-busy); }
+.steam-root .status-indicator.away    { background: var(--c-away); }
+.steam-root .status-indicator.snooze  { background: #8899ff; }
 
-.avatar img {
+.steam-root .avatar img {
+  display: block;
+  margin: 0 auto;
+  background: rgba(255, 255, 255, 0.12);
   width: var(--av);
   height: var(--av);
   border-radius: 50%;
@@ -522,11 +512,11 @@
   image-rendering: -webkit-optimize-contrast;
 }
 
-.row.ingame .avatar img {
+.steam-root .row.ingame .avatar img {
   border-color: color-mix(in srgb, var(--c-ingame) 80%, transparent);
 }
 
-.country {
+.steam-root .country {
   padding: 0 8px;
   text-align: center;
   vertical-align: middle;
@@ -534,13 +524,15 @@
   max-width: 60px;
 }
 
-.country .flag {
-  display: inline-block;
+.steam-root .country .flag {
   transform: scale(0.7) translateZ(0);
-  margin: 0;
 }
 
-.name {
+.steam-root .country .flag-xx {
+  display: none;
+}
+
+.steam-root .name {
   padding-left: 8px;
   min-width: 120px;
   white-space: nowrap;
@@ -548,7 +540,7 @@
   text-overflow: ellipsis;
 }
 
-.name-line {
+.steam-root .name-line {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -557,19 +549,19 @@
   color: rgba(255, 255, 255, 0.95);
 }
 
-.sub {
+.steam-root .sub {
   font-size: 0.78rem;
   line-height: 1.2;
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.7);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.row.ingame .sub {
+.steam-root .row.ingame .sub {
   color: color-mix(in srgb, var(--c-ingame) 75%, white);
 }
 
-.tag {
+.steam-root .tag {
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.8px;
@@ -579,7 +571,7 @@
   color: #04121a;
 }
 
-.tag-level {
+.steam-root .tag-level {
   min-width: 1.6em;
   padding: 0 3px;
   font-size: 0.6rem;
@@ -591,27 +583,28 @@
   color: rgba(255, 255, 255, 0.85);
 }
 
-.tag-join {
+.steam-root .tag-join {
   background: var(--c-ingame);
 }
 
-.tag[hidden], .tag-level[hidden], .game-players-badge[hidden] {
-  display: none;
-}
-
-.name-link, .game-link {
+.steam-root .name-link, .steam-root .game-link {
   color: inherit;
   text-decoration: none;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.name-link:hover, .game-link:hover {
+.steam-root .name-link, .steam-root .game-link, .steam-root .game-text {
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.steam-root .name-link:hover, .steam-root .game-link:hover {
   text-decoration: underline;
 }
 
-.game {
+.steam-root .game {
   color: rgba(255, 255, 255, 0.85);
   font-size: 0.95rem;
   padding-right: 12px;
@@ -622,21 +615,22 @@
   max-width: 400px;
 }
 
-.platform-icon {
+.steam-root .platform-icon {
   display: inline-block;
   width: 16px;
   height: 14px;
   object-fit: contain;
+  filter: invert(1);
   vertical-align: middle;
   margin-right: 6px;
   opacity: 0.7;
 }
 
-.game-capsule-cell {
+.steam-root .game-capsule-cell {
   padding: 4px 12px 4px 0;
 }
 
-.game-capsule {
+.steam-root .game-capsule {
   height: var(--cap-h);
   width: auto;
   max-width: 120px;
@@ -645,12 +639,12 @@
   vertical-align: middle;
 }
 
-.game-capsule-large {
+.steam-root .game-capsule-large {
   height: var(--cap-large-h);
   max-width: 180px;
 }
 
-.capsule-frame {
+.steam-root .capsule-frame {
   position: relative;
   display: inline-block;
   border-radius: 4px;
@@ -662,7 +656,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
-.capsule-frame::before {
+.steam-root .capsule-frame::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -677,7 +671,7 @@
   pointer-events: none;
 }
 
-.capsule-grey-layer {
+.steam-root .capsule-grey-layer {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -689,7 +683,7 @@
   transition: clip-path 0.6s ease;
 }
 
-.achievement-divider {
+.steam-root .achievement-divider {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -701,7 +695,7 @@
   transform: translateX(-50%);
 }
 
-.ach-bar {
+.steam-root .ach-bar {
   position: absolute;
   left: 0;
   right: 0;
@@ -712,7 +706,7 @@
   pointer-events: none;
 }
 
-.ach-bar b {
+.steam-root .ach-bar b {
   position: absolute;
   inset: 0;
   background: var(--accent);
@@ -720,7 +714,7 @@
   transition: transform 0.6s var(--ease);
 }
 
-.capsule-trophy {
+.steam-root .capsule-trophy {
   position: absolute;
   top: 2px;
   right: 3px;
@@ -731,9 +725,8 @@
   pointer-events: none;
 }
 
-.game-wrapper {
+.steam-root .game-wrapper {
   display: inline-flex;
-  flex-direction: row;
   align-items: center;
   gap: 7px;
   vertical-align: middle;
@@ -741,57 +734,44 @@
   perspective: 600px;
 }
 
-.game-wrapper:has(.game-capsule-large) {
+.steam-root .game-wrapper:has(.game-capsule-large) {
   min-width: 180px;
 }
 
-.capsule-wrap {
+.steam-root .capsule-wrap {
   display: inline-block;
   transition: transform 0.3s ease;
 }
 
-.game-wrapper.carousel-top-game .capsule-wrap {
+.steam-root .game-wrapper.carousel-top-game .capsule-wrap {
   transform: scale(0.75);
   transform-origin: left center;
 }
 
-.game-wrapper.carousel-top-game .capsule-grey-layer,
-.game-wrapper.carousel-top-game .achievement-divider,
-.game-wrapper.carousel-top-game .ach-bar,
-.game-wrapper.carousel-top-game .capsule-trophy {
+.steam-root .game-wrapper.carousel-top-game .capsule-grey-layer,
+.steam-root .game-wrapper.carousel-top-game .achievement-divider,
+.steam-root .game-wrapper.carousel-top-game .ach-bar,
+.steam-root .game-wrapper.carousel-top-game .capsule-trophy {
   opacity: 0;
 }
 
-.game-capsule.carousel-flip-out {
+.steam-root .game-capsule.carousel-flip-out {
   transform: perspective(600px) rotateY(90deg);
-  transition: transform calc(var(--carousel-transition-speed, 400ms) / 2) ease-in;
+  transition: transform calc(var(--carousel-transition-speed) / 2) ease-in;
 }
 
-.game-capsule.carousel-flip-mid {
+.steam-root .game-capsule.carousel-flip-mid {
   transform: perspective(600px) rotateY(-90deg);
   transition: none;
 }
 
-.game-capsule.carousel-flip-in {
+.steam-root .game-capsule.carousel-flip-in {
   transform: perspective(600px) rotateY(0deg);
-  transition: transform calc(var(--carousel-transition-speed, 400ms) / 2) ease-out;
+  transition: transform calc(var(--carousel-transition-speed) / 2) ease-out;
 }
 
-.game-score-badge {
+.steam-root .game-score-badge, .steam-root .game-playtime-badge, .steam-root .game-players-badge {
   min-width: 36px;
-  padding: 3px 5px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-align: center;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  letter-spacing: 0.2px;
-}
-
-.game-playtime-badge, .game-players-badge {
-  min-width: 40px;
   padding: 3px 5px;
   font-size: 0.75rem;
   font-weight: 700;
@@ -804,110 +784,111 @@
   letter-spacing: 0.2px;
 }
 
-.game-text {
+.steam-root .game-text {
   vertical-align: middle;
 }
 
-.game-text-capsule {
+.steam-root .game-text-capsule {
+  --cap-w: 120px;
   display: inline-block;
-  max-width: 120px;
-  overflow: hidden;
-  white-space: nowrap;
-  vertical-align: middle;
+  max-width: var(--cap-w);
+  text-overflow: clip;
 }
 
-.game-text-capsule-lg {
-  max-width: 180px;
+.steam-root .game-text-capsule-lg {
+  --cap-w: 180px;
 }
 
-.game-text-capsule .game-text-scroll {
+.steam-root .game-text-scroll {
   display: inline-block;
-  animation: gameTextBounce 6s ease-in-out infinite alternate;
+  animation: steamGameTextBounce 6s ease-in-out infinite alternate;
 }
 
-.game-text-capsule-lg .game-text-scroll {
-  animation-name: gameTextBounceLarge;
+@keyframes steamGameTextBounce {
+  to { transform: translateX(min(0px, calc(var(--cap-w) - 100%))); }
 }
 
-@keyframes gameTextBounce {
-  from { transform: translateX(0); }
-  to   { transform: translateX(min(0px, calc(120px - 100%))); }
+.steam-root .steam-error {
+  padding: 14px 16px;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  color: #ff8a8c;
+  max-width: 460px;
 }
 
-@keyframes gameTextBounceLarge {
-  from { transform: translateX(0); }
-  to   { transform: translateX(min(0px, calc(180px - 100%))); }
-}
-
-.steam-setup {
+.steam-root .steam-setup {
   text-align: center;
   padding: 40px 20px;
   max-width: 600px;
   margin: 0 auto;
 }
 
-.setup-title {
+.steam-root .setup-title {
   font-size: 1.5rem;
   font-weight: 600;
   margin-bottom: 30px;
   color: rgba(255, 255, 255, 0.9);
 }
 
-.setup-qr-image {
+.steam-root .setup-qr-image {
   width: 200px;
   height: 200px;
-  background: white;
   padding: 8px;
   border-radius: 12px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
-.setup-url {
+.steam-root .setup-url {
   margin: 12px 0 4px;
   font-size: 0.8rem;
   color: rgba(255, 255, 255, 0.5);
   word-break: break-all;
 }
 
-.setup-instructions {
+.steam-root .setup-instructions {
   margin-top: 30px;
   font-size: 0.95rem;
   color: rgba(255, 255, 255, 0.7);
   line-height: 1.8;
 }
 
-.setup-instructions div {
+.steam-root .setup-instructions div {
   margin: 8px 0;
 }
 
 @media (max-width: 768px) {
-  .steam-header-top {
+  .steam-root .steam-header-top {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
   }
 
-  .row.gaming-pulse::before {
+  .steam-root .row.gaming-pulse::before {
     animation: none;
   }
 }
 
 @media (max-width: 400px) {
-  .game {
+  .steam-root .game {
     display: none;
   }
 
-  .name {
+  .steam-root .name {
     width: 100%;
   }
 
-  .steam-pills {
+  .steam-root .steam-pills {
     gap: 6px;
   }
 }
 
+.steam-root.motion-off, .steam-root.motion-off *, .steam-root.motion-off *::before, .steam-root.motion-off *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  .steam-root *, .steam-root *::before, .steam-root *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
