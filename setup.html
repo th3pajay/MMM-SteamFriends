@@ -35,14 +35,14 @@
 
     .subtitle {
       font-size: 0.85rem;
-      color: #8fa5bc;
+      color: #b3c5d8;
       margin-bottom: 1.5rem;
     }
 
     label {
       display: block;
       font-size: 0.85rem;
-      color: #8fa5bc;
+      color: #b3c5d8;
       margin-bottom: 0.3rem;
     }
 
@@ -57,7 +57,7 @@
       border: 1px solid #3d6b99;
       border-radius: 6px;
       color: #c6d4df;
-      font-size: 0.95rem;
+      font-size: 1rem;
       outline: none;
       transition: border-color 0.2s;
     }
@@ -66,7 +66,7 @@
 
     .hint {
       font-size: 0.75rem;
-      color: #6a8aaa;
+      color: #a9bdd2;
       margin-top: 0.3rem;
     }
 
@@ -75,7 +75,7 @@
     button {
       width: 100%;
       padding: 0.75rem;
-      background: #4c9aba;
+      background: #2f7396;
       color: #fff;
       border: none;
       border-radius: 6px;
@@ -84,7 +84,7 @@
       transition: background 0.2s;
     }
 
-    button:hover { background: #66c0f4; }
+    button:hover { background: #3a86ad; }
     button:disabled { background: #3d6b99; cursor: not-allowed; }
 
     .message {
@@ -92,10 +92,14 @@
       padding: 0.75rem;
       border-radius: 6px;
       font-size: 0.9rem;
-      display: none;
     }
 
-    .message.error   { background: rgba(180,50,50,0.25); color: #e07070; border: 1px solid #c03030; }
+    .message:empty, .message:not(.error, .success) { display: none; }
+
+    .key-row { display: flex; gap: 8px; align-items: center; }
+    .key-row button { width: auto; padding: 0.65rem 0.8rem; font-size: 0.8rem; }
+
+    .message.error   { background: rgba(180,50,50,0.25); color: #ffa3a3; border: 1px solid #c03030; }
     .message.success { background: rgba(50,180,100,0.2); color: #6ddc90; border: 1px solid #30b060; }
   </style>
 </head>
@@ -104,64 +108,60 @@
     <h1>Steam Friends Setup</h1>
     <p class="subtitle">Enter your credentials — the mirror will update automatically.</p>
 
-    <div class="field">
-      <label for="apiKey">Steam Web API Key</label>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <input id="apiKey" type="password" placeholder="32-character hex key" autocomplete="off" spellcheck="false" style="flex:1;margin-bottom:0;">
-        <button type="button" id="toggleApiKey" onclick="const i=document.getElementById('apiKey');i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'Show':'Hide';" style="width:auto;padding:0.65rem 0.8rem;font-size:0.8rem;flex-shrink:0;">Show</button>
+    <form id="form">
+      <div class="field">
+        <label for="apiKey">Steam Web API Key</label>
+        <div class="key-row">
+          <input id="apiKey" type="password" placeholder="32-character hex key" autocomplete="off" spellcheck="false" required>
+          <button type="button" id="toggle">Show</button>
+        </div>
+        <p class="hint">Get yours at <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener">steamcommunity.com/dev/apikey</a></p>
       </div>
-      <p class="hint">Get yours at <a href="https://steamcommunity.com/dev/apikey" target="_blank">steamcommunity.com/dev/apikey</a></p>
-    </div>
 
-    <div class="field">
-      <label for="steamId">SteamID64</label>
-      <input id="steamId" type="text" placeholder="76561198XXXXXXXXX" autocomplete="off" spellcheck="false">
-      <p class="hint">Look up at <a href="https://steamid.io" target="_blank">steamid.io</a> — must be 17 digits</p>
-    </div>
+      <div class="field">
+        <label for="steamId">SteamID64</label>
+        <input id="steamId" type="text" inputmode="numeric" placeholder="76561198XXXXXXXXX" autocomplete="off" spellcheck="false" required>
+        <p class="hint">Look up at <a href="https://steamid.io" target="_blank" rel="noopener">steamid.io</a> — must be 17 digits</p>
+      </div>
 
-    <button id="submit">Save &amp; Connect</button>
-    <div id="message" class="message"></div>
+      <button id="submit">Save &amp; Connect</button>
+      <div id="message" class="message" role="status"></div>
+    </form>
   </div>
 
   <script>
-    document.getElementById('submit').addEventListener('click', async () => {
-      const btn = document.getElementById('submit');
-      const msg = document.getElementById('message');
-      const steamApiKey = document.getElementById('apiKey').value.trim();
-      const steamId = document.getElementById('steamId').value.trim();
+    const $ = (id) => document.getElementById(id);
 
-      msg.style.display = 'none';
-      btn.disabled = true;
-      btn.textContent = 'Checking…';
+    $('toggle').onclick = () => {
+      const hidden = $('apiKey').type === 'password';
+      $('apiKey').type = hidden ? 'text' : 'password';
+      $('toggle').textContent = hidden ? 'Hide' : 'Show';
+    };
 
+    const finish = (ok, text) => {
+      $('message').className = `message ${ok ? 'success' : 'error'}`;
+      $('message').textContent = text;
+      $('submit').disabled = ok;
+      $('submit').textContent = ok ? 'Done' : 'Save & Connect';
+    };
+
+    $('form').onsubmit = async (event) => {
+      event.preventDefault();
+      $('message').className = 'message';
+      $('submit').disabled = true;
+      $('submit').textContent = 'Checking…';
       try {
         const res = await fetch('/MMM-SteamFriends/setup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ steamId, steamApiKey })
+          body: JSON.stringify({ steamId: $('steamId').value.trim(), steamApiKey: $('apiKey').value.trim() })
         });
         const data = await res.json();
-
-        if (data.ok) {
-          msg.className = 'message success';
-          msg.textContent = 'Saved! Your mirror is updating now.';
-          msg.style.display = 'block';
-          btn.textContent = 'Done';
-        } else {
-          msg.className = 'message error';
-          msg.textContent = data.error || 'Something went wrong.';
-          msg.style.display = 'block';
-          btn.disabled = false;
-          btn.textContent = 'Save & Connect';
-        }
-      } catch (e) {
-        msg.className = 'message error';
-        msg.textContent = 'Could not reach the mirror. Are you on the same network?';
-        msg.style.display = 'block';
-        btn.disabled = false;
-        btn.textContent = 'Save & Connect';
+        finish(data.ok, data.ok ? 'Saved! Your mirror is updating now.' : data.error || 'Something went wrong.');
+      } catch {
+        finish(false, 'Could not reach the mirror. Are you on the same network?');
       }
-    });
+    };
   </script>
 </body>
 </html>

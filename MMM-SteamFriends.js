@@ -1,19 +1,17 @@
-const ACCENTS = { cyan: "#00c8ff", green: "#00e676", violet: "#a78bfa", amber: "#ffb300" };
-const CLOCK_INTERVAL = 30000;
-
 Module.register("MMM-SteamFriends", {
   start() {
     this.userConfig = this.config;
-    this.config = resolveSettings(this.userConfig).config;
+    this.config = SteamFriends.resolveSettings(this.userConfig).config;
     this.friends = [];
     this.pendingTimeouts = [];
-    this.rows = new FriendRows({
+    this.rows = new SteamFriends.FriendRows({
       config: this.config,
       iconUrl: (file) => this.file(`icons/${file}`),
       later: (fn, delay) => this.trackTimeout(fn, delay)
     });
-    this.header = new Header({ config: this.config });
-    this.steamIconEl = null;
+    this.header = new SteamFriends.Header({ config: this.config });
+    this.setup = null;
+    this.configError = null;
     this.updateAvailable = false;
     this.scheduleGlintCycle();
     this.scheduleClock();
@@ -25,10 +23,7 @@ Module.register("MMM-SteamFriends", {
   },
 
   getStyles() {
-    return [
-      "steam.css",
-      "flags/flags.css"
-    ];
+    return ["steam.css", "flags/flags.css"];
   },
 
   socketNotificationReceived(notification, payload) {
@@ -42,46 +37,56 @@ Module.register("MMM-SteamFriends", {
       case "MOMENTS":
         this.header.addMoments(payload);
         break;
+      case "DEALS":
+        this.header.setDeals(payload);
+        break;
       case "POLL_STATUS":
         this.header.setStatus(payload);
-        break;
-      case "ERROR":
-        console.warn("[MMM-SteamFriends] Error:", payload.message);
         break;
       case "CACHE_ERROR":
         console.warn(`[MMM-SteamFriends] Cache persistence failing: ${payload.filename}`);
         break;
       case "CONFIG_ERROR":
         console.error(`[MMM-SteamFriends] Configuration error: ${payload}`);
+        this.configError = payload;
+        this.updateDom();
         break;
-      case "QR_GENERATED": {
-        const img = document.getElementById(`qr-${payload.id}`);
-        if (img && payload.dataUrl) img.src = payload.dataUrl;
-        break;
-      }
       case "SETUP_URL":
-        this.setupUrl = payload;
+        this.setup = payload;
         this.updateDom();
         break;
       case "SETUP_COMPLETE":
-        this.config.steamId = payload.steamId;
-        this.config.steamApiKey = payload.steamApiKey;
+        this.setup = null;
         this.updateDom();
         break;
       case "UPDATE_AVAILABLE":
+        if (this.updateAvailable) break;
         this.updateAvailable = true;
         this.updateDom();
         break;
     }
   },
 
-  suspend() {
+  halt() {
     this.pendingTimeouts.forEach(id => clearTimeout(id));
     this.pendingTimeouts = [];
     this.rows.suspend();
-    this.steamIconEl?.classList.remove("glinting");
+    this.header.icon?.classList.remove("glinting");
     this.header.stop();
+  },
+
+  suspend() {
+    this.halt();
     this.sendSocketNotification("SUSPEND");
+  },
+
+  resume() {
+    this.halt();
+    this.scheduleGlintCycle();
+    this.scheduleClock();
+    this.header.start();
+    this.rows.resume();
+    this.sendSocketNotification("RESUME");
   },
 
   trackTimeout(fn, delay) {
@@ -90,138 +95,91 @@ Module.register("MMM-SteamFriends", {
       fn();
     }, delay);
     this.pendingTimeouts.push(id);
-    return id;
-  },
-
-  resume() {
-    this.scheduleGlintCycle();
-    this.scheduleClock();
-    this.header.start();
-    this.rows.resume();
-    this.sendSocketNotification("RESUME");
   },
 
   scheduleClock() {
     this.trackTimeout(() => {
       this.rows.refreshTimes();
       this.scheduleClock();
-    }, CLOCK_INTERVAL);
+    }, 30000);
   },
 
   updateFriendsList(previousIds) {
-    const tbody = document.querySelector(".steam-table tbody");
-    if (!tbody) {
-      this.updateDom();
-      return;
-    }
+    const { tbody } = this.rows;
+    if (!tbody?.isConnected) return this.updateDom();
     this.header.update(this.friends);
     this.rows.reconcile(tbody, this.friends, previousIds);
   },
 
   applyTheme(root) {
-    const { accent, panelOpacity, stateColors, density } = this.config;
-    root.style.setProperty("--accent", ACCENTS[accent] || (/^#[0-9a-f]{3,8}$/i.test(accent) ? accent : ACCENTS.cyan));
-    root.style.setProperty("--op", panelOpacity);
-    Object.entries(stateColors).forEach(([state, color]) => root.style.setProperty(`--c-${state}`, color));
-    root.classList.add(`density-${density}`, `motion-${this.config.motion}`);
+    const { accent, panelOpacity, stateColors, density, motion, scale, animations, topGames, magicBorder } = this.config;
+    root.classList.add(`density-${density}`, `motion-${motion}`);
+    root.style.zoom = scale;
+    Object.entries({
+      "--accent": SteamFriends.ACCENTS[accent] || (/^#[0-9a-f]{3,8}$/i.test(accent) ? accent : SteamFriends.ACCENTS.cyan),
+      "--op": panelOpacity,
+      "--slide-in-duration": `${animations.slideInDuration}ms`,
+      "--slide-out-duration": `${animations.slideOutDuration}ms`,
+      "--fade-in-duration": `${animations.fadeInDuration}ms`,
+      "--fade-out-duration": `${animations.fadeOutDuration}ms`,
+      "--carousel-transition-speed": `${topGames.transitionSpeed}ms`,
+      "--magic-duration": `${magicBorder.duration}s`,
+      "--magic-intensity": magicBorder.intensity,
+      "--magic-blur": `${magicBorder.blurPeak}px`,
+      "--magic-scale-peak": magicBorder.scalePeak,
+      ...Object.fromEntries(Object.entries(stateColors).map(([state, color]) => [`--c-${state}`, color]))
+    }).forEach(([name, value]) => root.style.setProperty(name, value));
   },
 
-  getSetupDom(root) {
-    const setup = document.createElement("div");
-    setup.className = "steam-setup";
-
-    const title = document.createElement("div");
-    title.className = "setup-title";
-    title.textContent = "Steam Friends Setup";
-
-    const qrImg = document.createElement("img");
-    qrImg.className = "setup-qr-image";
-    qrImg.id = "qr-setup";
-    qrImg.alt = "Setup QR Code";
-
-    if (this.setupUrl) {
-      this.sendSocketNotification("GENERATE_QR", { id: "setup", url: this.setupUrl });
-    }
-
-    const urlText = document.createElement("div");
-    urlText.className = "setup-url";
-    urlText.textContent = this.setupUrl || "Loading…";
-
-    const instructions = document.createElement("div");
-    instructions.className = "setup-instructions";
-    ["1. Scan QR or open URL on your phone",
-     "2. Enter your Steam API key and SteamID",
-     "3. The mirror updates automatically"].forEach(text => {
-      const line = document.createElement("div");
-      line.textContent = text;
-      instructions.appendChild(line);
-    });
-
-    setup.append(title, qrImg, urlText, instructions);
-    root.appendChild(setup);
-    return root;
+  getSetupDom() {
+    const { el } = SteamFriends;
+    const { url, qr } = this.setup;
+    const steps = [
+      qr ? "1. Scan the QR code or open the URL on your phone" : "1. Open the URL on the mirror itself (phone access: see README)",
+      "2. Enter your Steam API key and SteamID",
+      "3. The mirror updates automatically"
+    ];
+    return el("div", { className: "steam-setup" }, [
+      el("div", { className: "setup-title", textContent: "Steam Friends Setup" }),
+      ...(qr ? [el("img", { className: "setup-qr-image", src: qr, alt: "Setup QR code" })] : []),
+      el("div", { className: "setup-url", textContent: url }),
+      el("div", { className: "setup-instructions" }, steps.map(textContent => el("div", { textContent })))
+    ]);
   },
 
   getDom() {
-    const root = document.createElement("div");
-    root.className = "steam-root";
-    root.style.transform = `scale(${this.config.scale})`;
-    root.style.transformOrigin = "top center";
+    const { el } = SteamFriends;
+    const root = el("div", { className: "steam-root" });
     this.applyTheme(root);
-
-    if (this.config.setup && (!this.config.steamApiKey || !this.config.steamId)) {
-      return this.getSetupDom(root);
+    if (this.setup) {
+      root.append(this.getSetupDom());
+      return root;
     }
 
-    root.appendChild(this.header.build({ updateAvailable: this.updateAvailable }));
-    this.steamIconEl = this.header.icon;
+    root.append(this.header.build({ updateAvailable: this.updateAvailable }));
+    if (this.configError) {
+      root.append(el("div", { className: "steam-error", textContent: `Check config.js: ${this.configError}` }));
+      return root;
+    }
 
-    const table = document.createElement("table");
-    table.className = "steam-table";
+    const tbody = el("tbody");
+    const table = el("table", { className: `steam-table ${this.config.magicBorder.enabled ? "magic-border" : ""}` }, [tbody]);
     table.style.borderRadius = this.config.borderRadius;
-
-    const anim = this.config.animations;
-    table.style.setProperty("--slide-in-duration", `${anim.slideInDuration ?? 400}ms`);
-    table.style.setProperty("--slide-out-duration", `${anim.slideOutDuration ?? 400}ms`);
-    table.style.setProperty("--fade-in-duration", `${anim.fadeInDuration ?? 300}ms`);
-    table.style.setProperty("--fade-out-duration", `${anim.fadeOutDuration ?? 300}ms`);
-
-    if (this.config.topGames?.enabled) {
-      table.style.setProperty("--carousel-transition-speed", `${this.config.topGames.transitionSpeed ?? 400}ms`);
-    }
-
-    if (this.config.magicBorder.enabled) {
-      table.classList.add("magic-border");
-      table.style.setProperty("--magic-duration", `${this.config.magicBorder.duration}s`);
-      table.style.setProperty("--magic-intensity", this.config.magicBorder.intensity);
-      table.style.setProperty("--magic-blur-base", `${this.config.magicBorder.blurBase}px`);
-      table.style.setProperty("--magic-blur-peak", `${this.config.magicBorder.blurPeak}px`);
-      table.style.setProperty("--magic-scale-peak", this.config.magicBorder.scalePeak);
-    }
-
-    const tbody = document.createElement("tbody");
     this.rows.mount(tbody, this.friends);
-
-    table.appendChild(tbody);
-    root.appendChild(table);
+    root.append(table);
     return root;
   },
 
   scheduleGlintCycle() {
-    const mins = [];
-    while (mins.length < 3) {
-      const m = Math.floor(Math.random() * 60);
-      if (!mins.includes(m)) mins.push(m);
-    }
-    mins.forEach(m => {
-      this.trackTimeout(() => this.triggerIconGlint(), m * 60000);
-    });
+    const minutes = new Set();
+    while (minutes.size < 3) minutes.add(Math.floor(Math.random() * 60));
+    minutes.forEach(m => this.trackTimeout(() => this.triggerIconGlint(), m * 60000));
     this.trackTimeout(() => this.scheduleGlintCycle(), 3600000);
   },
 
   triggerIconGlint() {
-    if (!this.steamIconEl) return;
-    this.steamIconEl.classList.add("glinting");
-    this.trackTimeout(() => this.steamIconEl?.classList.remove("glinting"), 700);
+    const { icon } = this.header;
+    icon?.classList.add("glinting");
+    this.trackTimeout(() => icon?.classList.remove("glinting"), 700);
   }
 });

@@ -8,12 +8,13 @@
     },
 
     friends: {
-      interval: 60000,               // Poll interval in ms
-      max: 5,                        // Max rows displayed (includes the "+N more offline" row)
+      interval: 60000,               // Poll interval in ms (min 10000): halved after a status or game change, 5x when quiet
+      max: 12,                       // Max friend rows (1 - 250); the "+N more" row comes on top
       sort: "alphabetic",            // "alphabetic", "recentActivity", "totalPlaytime" (public profiles)
       allowlist: [],                 // Only show these Steam IDs (empty = show all)
       offline: "collapse",           // "collapse" (dimmed + summary row), "dim", "show", "hide"
-      recentOffline: 3               // Offline friends kept visible while collapsed
+      recentOffline: 3,              // Offline friends kept visible while collapsed
+      level: false                   // Steam level chip next to the name (1 call per friend per day)
     },
 
     look: {
@@ -36,7 +37,20 @@
 
     header: {
       ticker: true,                 // Rotating "what is being played" line
-      live: true                    // Live / stale / error indicator
+      live: true,                   // Live / stale / error indicator
+      moments: {                    // Short events shown in the ticker line (set to true for all defaults)
+        enabled: false,
+        sessions: true,             // "zed played Hades II for 3h 12m"
+        achievements: true,         // "amy unlocked "Lord of Cinder" in Elden Ring" (public profile)
+        milestones: true,           // "kai passed 1,000h in Dota 2" (public profile)
+        anniversaries: true,        // "Friends with mo for 8 years today"
+        minSession: 10              // Minutes a session must last to get a recap
+      },
+      wishlist: {                   // Bar above the friend list with your wishlist games on sale (your game details must be public)
+        enabled: false,
+        country: "US",              // Two-letter store country, sets prices and currency
+        max: 5                      // Deals to rotate through, highest on your wishlist first
+      }
     },
 
     games: {
@@ -44,11 +58,13 @@
       achievements: "off",          // "off", "bar", "split" (needs capsule, public profile)
       playtime: false,              // Hours played in the current game (public profile)
       timer: true,                  // "Playing · 1h 20m", counted from when the mirror first saw the game
+      players: false,               // Live player count of the game (1 call per game per 10 min)
+      joinable: false,              // JOIN chip when the friend is in a joinable lobby
 
       score: {                      // Steam review score badge (extra API calls)
         enabled: false,
         minReviews: 50,
-        colors: { high: "#57cbde", mid: "#a3a3a3", low: "#842c2c" },
+        colors: { high: "#57cbde", mid: "#a3a3a3", low: "#e57373" },
         thresholds: { high: 80, mid: 50 }
       },
 

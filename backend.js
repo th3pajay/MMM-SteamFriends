@@ -9,31 +9,27 @@ const chunk = (items, size) => {
   return out;
 };
 
-const MAX_ENTRIES = 1000;
+const MAX_ENTRIES = 2500;
 const PERSIST_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_FAILURES = 3;
 
 class PersistentCache {
+  entries = new Map();
+  dirty = false;
+  lastPersist = Date.now();
+  failures = 0;
+
   constructor({ file, ttlMs, label, onError = null }) {
-    this.file = file;
-    this.ttlMs = ttlMs;
-    this.label = label;
-    this.onError = onError;
-    this.entries = new Map();
-    this.dirty = false;
-    this.lastPersist = Date.now();
-    this.failures = 0;
+    Object.assign(this, { file, ttlMs, label, onError });
   }
 
   async load() {
+    if (!this.file) return;
     try {
-      if (!this.file || !fs.existsSync(this.file)) return;
-      const parsed = JSON.parse(await fs.promises.readFile(this.file, "utf8"));
-      for (const [key, value] of Object.entries(parsed)) this.entries.set(key, value);
+      this.entries = new Map(Object.entries(JSON.parse(await fs.promises.readFile(this.file, "utf8"))));
       console.log(`[MMM-SteamFriends] Loaded ${this.entries.size} cached ${this.label}`);
     } catch (error) {
-      console.warn(`[MMM-SteamFriends] Could not load ${this.label} cache, starting fresh:`, error.message);
-      this.entries = new Map();
+      if (error.code !== "ENOENT") console.warn(`[MMM-SteamFriends] Could not load ${this.label} cache, starting fresh:`, error.message);
     }
   }
 
@@ -55,10 +51,6 @@ class PersistentCache {
     return !entry?.cachedAt || Date.now() - entry.cachedAt > this.ttlMs;
   }
 
-  clear() {
-    this.entries.clear();
-  }
-
   async maybePersist() {
     if (this.dirty && Date.now() - this.lastPersist >= PERSIST_INTERVAL_MS) await this.save();
   }
@@ -66,14 +58,15 @@ class PersistentCache {
   async save() {
     if (!this.dirty || !this.file) return;
     const tempFile = this.file + ".tmp";
+    this.dirty = false;
     try {
       await fs.promises.writeFile(tempFile, JSON.stringify(Object.fromEntries(this.entries)), "utf8");
       await fs.promises.rename(tempFile, this.file);
-      this.dirty = false;
       this.lastPersist = Date.now();
       this.failures = 0;
     } catch (error) {
       console.error(`[MMM-SteamFriends] Could not save ${this.label} cache:`, error.message);
+      this.dirty = true;
       this.failures++;
       if (this.failures >= MAX_FAILURES && this.onError) {
         this.onError("CACHE_ERROR", { filename: this.file, error: error.message, failures: this.failures });
@@ -84,8 +77,22 @@ class PersistentCache {
 }
 
 const API = "https://api.steampowered.com";
-const STORE = "https://store.steampowered.com";
-const DETAIL_TIMEOUT = 8000;
+const ART = "https://shared.akamai.steamstatic.com/store_item_assets/";
+const ITEMS_PER_REQUEST = 50;
+
+function toStoreItem({ appid, name, assets, reviews, best_purchase_option: offer }) {
+  const art = (file) => (file && assets.asset_url_format ? ART + assets.asset_url_format.replace("${FILENAME}", file) : undefined);
+  return {
+    gameId: String(appid),
+    name,
+    art: assets && { small: art(assets.small_capsule), large: art(assets.header) },
+    score: reviews?.summary_filtered?.percent_positive,
+    reviewCount: reviews?.summary_filtered?.review_count,
+    pct: offer?.discount_pct || 0,
+    price: offer?.formatted_final_price,
+    until: offer?.active_discounts?.[0]?.discount_end_date
+  };
+}
 
 class SteamClient {
   constructor(http, key) {
@@ -93,90 +100,81 @@ class SteamClient {
     this.key = key;
   }
 
-  async friendList(steamId) {
-    const res = await this.http.get(`${API}/ISteamUser/GetFriendList/v0001/`, {
-      params: { key: this.key, steamid: steamId, relationship: "friend" }
-    });
-    const friends = res.data?.friendslist?.friends;
-    return Array.isArray(friends) ? friends : null;
+  async get(url, params) {
+    return (await this.http.get(url, { params })).data;
+  }
+
+  api(method, params) {
+    return this.get(`${API}/${method}/`, { key: this.key, ...params });
+  }
+
+  async friendList(steamid) {
+    const friends = (await this.api("ISteamUser/GetFriendList/v0001", { steamid, relationship: "friend" }))?.friendslist?.friends;
+    if (!Array.isArray(friends)) throw new Error("Steam sent no friend list");
+    return friends;
   }
 
   async players(steamIds) {
-    const res = await this.http.get(`${API}/ISteamUser/GetPlayerSummaries/v0002/`, {
-      params: { key: this.key, steamids: steamIds.join(",") }
-    });
-    const players = res.data?.response?.players;
-    return Array.isArray(players) ? players : [];
+    const players = (await this.api("ISteamUser/GetPlayerSummaries/v0002", { steamids: steamIds.join(",") }))?.response?.players;
+    if (!Array.isArray(players)) throw new Error("Steam sent no player list");
+    return players;
   }
 
-  async ownedGames(steamId, { withInfo = false } = {}) {
-    const res = await this.http.get(`${API}/IPlayerService/GetOwnedGames/v0001/`, {
-      params: {
-        key: this.key,
-        steamid: steamId,
-        include_played_free_games: 1,
-        ...(withInfo && { include_appinfo: 1 }),
-        format: "json"
-      },
-      timeout: DETAIL_TIMEOUT
-    });
-    return res.data?.response;
+  async ownedGames(steamid, { withInfo = false } = {}) {
+    const params = { steamid, include_played_free_games: 1, ...(withInfo && { include_appinfo: 1 }), format: "json" };
+    return (await this.api("IPlayerService/GetOwnedGames/v0001", params))?.response;
   }
 
-  async achievements(steamId, gameId, { names = false } = {}) {
-    const res = await this.http.get(`${API}/ISteamUserStats/GetPlayerAchievements/v1/`, {
-      params: { key: this.key, steamid: steamId, appid: gameId, ...(names && { l: "english" }) },
-      timeout: DETAIL_TIMEOUT
-    });
-    return res.data?.playerstats?.achievements;
+  async achievements(steamid, appid, { names = false } = {}) {
+    return (await this.api("ISteamUserStats/GetPlayerAchievements/v1", { steamid, appid, ...(names && { l: "english" }) }))?.playerstats?.achievements;
   }
 
-  async steamLevel(steamId) {
-    const res = await this.http.get(`${API}/IPlayerService/GetSteamLevel/v1/`, {
-      params: { key: this.key, steamid: steamId },
-      timeout: DETAIL_TIMEOUT
-    });
-    return res.data?.response?.player_level;
+  async steamLevel(steamid) {
+    return (await this.api("IPlayerService/GetSteamLevel/v1", { steamid }))?.response?.player_level;
   }
 
-  async currentPlayers(gameId) {
-    const res = await this.http.get(`${API}/ISteamUserStats/GetNumberOfCurrentPlayers/v1/`, {
-      params: { appid: gameId },
-      timeout: DETAIL_TIMEOUT
-    });
-    return (res.data?.response ?? res.data)?.player_count;
+  async currentPlayers(appid) {
+    return (await this.get(`${API}/ISteamUserStats/GetNumberOfCurrentPlayers/v1/`, { appid }))?.response?.player_count;
   }
 
-  async reviews(gameId) {
-    const res = await this.http.get(`${STORE}/appreviews/${gameId}`, {
-      params: { json: 1, language: "all", purchase_type: "all", num_per_page: 0 },
-      timeout: DETAIL_TIMEOUT
-    });
-    return res.data;
+  async storeItems(gameIds, country) {
+    const out = [];
+    for (const ids of chunk(gameIds, ITEMS_PER_REQUEST)) {
+      const input_json = JSON.stringify({
+        ids: ids.map(id => ({ appid: Number(id) })),
+        context: { language: "english", country_code: country },
+        data_request: { include_assets: true, include_reviews: true }
+      });
+      const items = (await this.get(`${API}/IStoreBrowseService/GetItems/v1/`, { input_json }))?.response?.store_items;
+      if (!Array.isArray(items)) throw new Error("Steam sent no store items");
+      out.push(...items.filter(i => i.success === 1).map(toStoreItem));
+    }
+    return out;
+  }
+
+  async wishlist(steamid) {
+    const { response } = (await this.get(`${API}/IWishlistService/GetWishlist/v1/`, { steamid })) ?? {};
+    if (!response) throw new Error("Steam sent no wishlist");
+    return response.items || [];
   }
 }
 
 const PLATFORM_FLAGS = {
   WEB: 256,
   MOBILE: 512,
-  BIG_PICTURE: 2048,
-  CLIENT: 1024,
-  STEAM_DECK: 8192
+  BIG_PICTURE: 1024,
+  PROTON: 8192
 };
 
 const PERSONA_STATES = ["Offline", "Online", "Busy", "Away", "Snooze", "Looking to trade", "Looking to play"];
 
-const STATUS_ORDER = Object.fromEntries(
-  ["Online", "Busy", "Away", "Snooze", "Looking to trade", "Looking to play", "Offline"].map((s, i) => [s, i])
-);
+const statusRank = (status) => PERSONA_STATES.indexOf(status) || PERSONA_STATES.length;
 
 function detectPlatform(flags, inGame) {
   if (!inGame) return null;
   if (flags & PLATFORM_FLAGS.WEB) return "web";
   if (flags & PLATFORM_FLAGS.MOBILE) return "mobile";
-  if (flags & PLATFORM_FLAGS.BIG_PICTURE) return null;
-  if (flags & PLATFORM_FLAGS.CLIENT) return (flags & PLATFORM_FLAGS.STEAM_DECK) ? "deck" : "pc";
-  return "pc";
+  return (flags & PLATFORM_FLAGS.BIG_PICTURE) && (flags & PLATFORM_FLAGS.PROTON) ? "deck" : "pc";
 }
 
 function toFriend(player, { avatarSize, showJoinable } = {}) {
@@ -185,7 +183,7 @@ function toFriend(player, { avatarSize, showJoinable } = {}) {
     : player.avatarmedium;
   return {
     id: player.steamid,
-    name: player.personaname,
+    name: player.personaname || player.steamid,
     avatar,
     status: PERSONA_STATES[player.personastate] || "Offline",
     inGame: !!player.gameid,
@@ -205,7 +203,7 @@ function compareFriends(method) {
     : byName;
   return (a, b) =>
     (b.inGame ? 1 : 0) - (a.inGame ? 1 : 0) ||
-    (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99) ||
+    statusRank(a.status) - statusRank(b.status) ||
     tieBreak(a, b);
 }
 
@@ -214,10 +212,13 @@ const MIN_ACTIVE_INTERVAL = 10000;
 const IDLE_AFTER_FACTOR = 5;
 
 function nextInterval({ base, errorCount, sinceChange }) {
-  if (errorCount > 0) return Math.min(FALLBACK_INTERVAL, base * 2 ** (errorCount - 1));
+  const longest = Math.max(FALLBACK_INTERVAL, base);
+  if (errorCount > 0) return Math.min(longest, base * 2 ** (errorCount - 1));
   if (sinceChange < base * IDLE_AFTER_FACTOR) return Math.max(MIN_ACTIVE_INTERVAL, Math.floor(base * 0.5));
-  return Math.min(FALLBACK_INTERVAL, base * IDLE_AFTER_FACTOR);
+  return Math.min(longest, base * IDLE_AFTER_FACTOR);
 }
+
+const SESSION_GRACE_MS = 2 * 60 * 1000;
 
 class Sessions {
   constructor() {
@@ -228,21 +229,26 @@ class Sessions {
   apply(friends, now = Date.now()) {
     const playing = new Set();
     const ended = [];
+    const end = (id, { gone, seen, ...session }) => ended.push({ id, ...session, until: seen });
     for (const friend of friends) {
       if (!friend.inGame) continue;
       playing.add(friend.id);
       let session = this.byId.get(friend.id);
-      if (!session || session.gameId !== String(friend.gameId)) {
-        if (session) ended.push({ id: friend.id, ...session, until: now });
+      if (session?.gameId !== String(friend.gameId)) {
+        if (session) end(friend.id, session);
         session = { gameId: String(friend.gameId), game: friend.game, since: now, started: this.seeded };
         this.byId.set(friend.id, session);
       }
+      session.seen = now;
+      session.gone = null;
       friend.since = session.since;
       friend.started = session.started;
     }
     for (const [id, session] of this.byId) {
       if (playing.has(id)) continue;
-      ended.push({ id, ...session, until: now });
+      session.gone ??= now;
+      if (now - session.gone < SESSION_GRACE_MS) continue;
+      end(id, session);
       this.byId.delete(id);
     }
     this.seeded = true;
@@ -259,16 +265,8 @@ const roundCount = (n) => {
   const step = 10 ** (Math.floor(Math.log10(n)) - 1);
   return Math.round(n / step) * step;
 };
-const RATE_LIMIT_BACKOFF_MS = 60000;
-const HIGH_CONFIDENCE_REVIEWS = 1000;
-const HIGH_CONFIDENCE_TTL_MS = 30 * DAY_MS;
-
-const isAuthError = (error) => [401, 403].includes(error.response?.status);
-
-const quiet = (label, fallback) => (error) => {
-  if (!isAuthError(error)) console.warn(`[MMM-SteamFriends] ${label}:`, error.message);
-  return fallback;
-};
+const RETRY_MS = 15 * 60 * 1000;
+const DENIED = [400, 401, 403, 404];
 
 const sharedOwnedGames = (steam, withInfo) => {
   const pending = new Map();
@@ -280,49 +278,25 @@ const sharedOwnedGames = (steam, withInfo) => {
   return view;
 };
 
-function scoresSource(config) {
-  let backoffUntil = 0;
+function gameInfoSource(config) {
+  const scored = Boolean(config.gameScore?.enabled);
   const minReviews = config.gameScore?.minReviews || 50;
 
   return {
-    label: "game scores",
-    file: ".game-scores-cache.json",
-    enabled: Boolean(config.gameScore?.enabled),
+    label: "game info",
+    file: ".game-info-cache.json",
+    enabled: scored || Boolean(config.showGameCapsule),
     ttlMs: (config.gameScore?.refreshDays || 7) * DAY_MS,
     concurrency: 5,
+    deniedOn: [],
     key: (f) => (isValidGameId(f.gameId) ? String(f.gameId) : null),
-    fresh: (entry, cache) =>
-      !cache.isStale(entry) ||
-      (entry.reviewCount > HIGH_CONFIDENCE_REVIEWS && Date.now() - entry.cachedAt < HIGH_CONFIDENCE_TTL_MS),
     apply: (f, entry) => {
-      if (!entry.invalid && entry.score !== undefined) f.gameScore = entry.score;
+      if (scored && entry.reviewCount >= minReviews) f.gameScore = entry.score;
+      if (config.showGameCapsule) f.art = entry.art;
     },
     async fetch(steam, f) {
-      if (Date.now() < backoffUntil) return undefined;
-      try {
-        const data = await steam.reviews(f.gameId);
-        if (!data || typeof data !== "object") return undefined;
-        const summary = data.query_summary;
-        if (data.success === false || !summary) return { invalid: true };
-
-        const { total_positive, total_negative, total_reviews } = summary;
-        const total = total_positive + total_negative;
-        if (!total_reviews || total_reviews < minReviews || total === 0) return { unrated: true };
-
-        return {
-          score: Math.round((total_positive / total) * 100),
-          totalReviews: total_reviews,
-          reviewCount: total_reviews,
-          lastUpdated: Date.now()
-        };
-      } catch (error) {
-        if (error.response?.status === 429) {
-          console.warn("[MMM-SteamFriends] Steam review API rate limited, backing off");
-          backoffUntil = Date.now() + RATE_LIMIT_BACKOFF_MS;
-          return undefined;
-        }
-        return error.response?.status === 404 ? { invalid: true } : undefined;
-      }
+      const [{ art, score, reviewCount } = {}] = await steam.storeItems([f.gameId], config.wishlist.country);
+      return { art, score, reviewCount };
     }
   };
 }
@@ -335,35 +309,31 @@ function playtimeSource(config) {
   return {
     label: "playtimes",
     file: ".playtime-cache.json",
+    appInfo: milestones,
     enabled: byTotal || Boolean(config.showGamePlaytime) || milestones,
     ttlMs: DAY_MS,
     concurrency: 3,
+    denied: empty,
     key: (f) => (byTotal || f.inGame ? f.id : null),
     fresh: milestones ? (entry, cache, f) => (f.inGame ? Date.now() - entry.cachedAt < HOUR_MS : !cache.isStale(entry)) : null,
     apply: (f, entry) => {
       if (byTotal) f.totalPlaytime = entry.totalPlaytime || 0;
       if (config.showGamePlaytime && f.inGame && f.gameId) f.gamePlaytime = entry.games?.[String(f.gameId)] ?? (entry.private ? undefined : 0);
     },
-    moments: milestones ? (prev, next, f) => {
-      const id = String(f.gameId);
-      const [before, after] = [prev.games?.[id], next.games?.[id]];
-      if (!f.inGame || before === undefined || after === undefined) return [];
+    moments: milestones ? (prev, next, f) => Object.entries(next.names || {}).flatMap(([id, game]) => {
+      const [before, after] = [prev.games?.[id], next.games[id]];
       const hours = MILESTONE_HOURS.filter(h => before < h * 60 && after >= h * 60).pop();
-      return hours ? [{ type: "milestone", id: f.id, name: f.name, game: f.game, hours }] : [];
-    } : null,
+      return hours ? [{ type: "milestone", id: f.id, name: f.name, game, hours }] : [];
+    }) : null,
     async fetch(steam, f) {
-      try {
-        const games = (await steam.ownedGames(f.id))?.games || [];
-        if (games.length === 0) return empty;
-        return {
-          totalPlaytime: games.reduce((sum, g) => sum + (g.playtime_forever || 0), 0),
-          private: false,
-          games: Object.fromEntries(games.filter(g => g.playtime_forever > 0).map(g => [g.appid, g.playtime_forever]))
-        };
-      } catch (error) {
-        quiet(`fetchPlaytime error for ${f.id}`)(error);
-        return isAuthError(error) ? empty : undefined;
-      }
+      const games = ((await steam.ownedGames(f.id))?.games || []).filter(g => g.appid);
+      if (games.length === 0) return empty;
+      return {
+        totalPlaytime: games.reduce((sum, g) => sum + (g.playtime_forever || 0), 0),
+        private: false,
+        games: Object.fromEntries(games.filter(g => g.playtime_forever > 0).map(g => [g.appid, g.playtime_forever])),
+        ...(milestones && { names: Object.fromEntries(games.filter(g => g.playtime_2weeks > 0 && g.name).map(g => [g.appid, g.name])) })
+      };
     }
   };
 }
@@ -378,7 +348,9 @@ function achievementsSource(config) {
     enabled: shown || named,
     ttlMs: (config.achievementProgress?.refreshMinutes || 10) * 60 * 1000,
     concurrency: 3,
+    denied: { pct: null },
     key: (f) => (f.inGame && isValidGameId(f.gameId) ? `${f.id}:${f.gameId}` : null),
+    fresh: (entry, cache) => (entry.pct === null ? Date.now() - entry.cachedAt < DAY_MS : !cache.isStale(entry)),
     apply: (f, entry) => {
       if (shown && entry.pct !== null) f.achievementPct = entry.pct;
     },
@@ -388,17 +360,13 @@ function achievementsSource(config) {
       return [{ type: "achievement", id: f.id, name: f.name, game: f.game, count: next.done - prev.done, title, complete: next.pct === 100 }];
     } : null,
     async fetch(steam, f) {
-      try {
-        const list = await steam.achievements(f.id, f.gameId, { names: named });
-        if (!list?.length) return { pct: null };
-        const unlocked = list.filter(a => a.achieved === 1);
-        const entry = { pct: Math.round((unlocked.length / list.length) * 100), done: unlocked.length };
-        if (!named) return entry;
-        const recent = unlocked.sort((a, b) => (b.unlocktime || 0) - (a.unlocktime || 0)).slice(0, 3);
-        return { ...entry, last: recent[0]?.unlocktime || 0, recent: recent.map(a => ({ t: a.unlocktime || 0, n: a.name || a.apiname })) };
-      } catch (error) {
-        return quiet(`achievement fetch ${f.id}/${f.gameId}`, { pct: null })(error);
-      }
+      const list = await steam.achievements(f.id, f.gameId, { names: named });
+      if (!list?.length) return { pct: null };
+      const unlocked = list.filter(a => a.achieved === 1);
+      const entry = { pct: Math.floor((unlocked.length / list.length) * 100), done: unlocked.length };
+      if (!named) return entry;
+      const recent = unlocked.sort((a, b) => (b.unlocktime || 0) - (a.unlocktime || 0)).slice(0, 3);
+      return { ...entry, last: recent[0]?.unlocktime || 0, recent: recent.map(a => ({ t: a.unlocktime || 0, n: a.name || a.apiname })) };
     }
   };
 }
@@ -409,26 +377,21 @@ function topGamesSource(config) {
     file: ".top-games-cache.json",
     appInfo: true,
     enabled: Boolean(config.topGames?.enabled && config.showGameCapsule),
-    ttlMs: 12 * 60 * 60 * 1000,
+    ttlMs: 12 * HOUR_MS,
     concurrency: 3,
+    denied: { games: [] },
     key: (f) => (f.inGame ? f.id : null),
     apply: (f, entry) => {
       f.topGames = entry.games || [];
     },
     async fetch(steam, f) {
-      try {
-        const games = (await steam.ownedGames(f.id))?.games;
-        if (!Array.isArray(games)) return { games: [] };
-        return {
-          games: games
-            .filter(g => (g.playtime_forever || 0) > 0)
-            .sort((a, b) => (b.playtime_forever || 0) - (a.playtime_forever || 0))
-            .slice(0, 4)
-            .map(g => ({ gameId: String(g.appid), name: g.name || "" }))
-        };
-      } catch (error) {
-        return quiet(`fetchTopGames for ${f.id}`, { games: [] })(error);
-      }
+      const games = ((await steam.ownedGames(f.id))?.games || [])
+        .filter(g => g.playtime_forever > 0)
+        .sort((a, b) => b.playtime_forever - a.playtime_forever)
+        .slice(0, 4);
+      const items = await steam.storeItems(games.map(g => g.appid), config.wishlist.country).catch(() => []);
+      const art = new Map(items.map(i => [i.gameId, i.art]));
+      return { games: games.map(g => ({ gameId: String(g.appid), name: g.name || "", art: art.get(String(g.appid)) })) };
     }
   };
 }
@@ -440,17 +403,12 @@ function playersSource(config) {
     enabled: Boolean(config.showPlayerCount),
     ttlMs: 10 * 60 * 1000,
     concurrency: 5,
+    denied: {},
     key: (f) => (f.inGame && isValidGameId(f.gameId) ? String(f.gameId) : null),
     apply: (f, entry) => {
       if (entry.count !== undefined) f.gamePlayers = entry.count;
     },
-    async fetch(steam, f) {
-      try {
-        return { count: roundCount(await steam.currentPlayers(f.gameId)) };
-      } catch (error) {
-        return quiet(`player count ${f.gameId}`, { count: undefined })(error);
-      }
-    }
+    fetch: async (steam, f) => ({ count: roundCount(await steam.currentPlayers(f.gameId)) })
   };
 }
 
@@ -461,21 +419,16 @@ function levelSource(config) {
     enabled: Boolean(config.showSteamLevel),
     ttlMs: DAY_MS,
     concurrency: 3,
+    denied: {},
     key: (f) => f.id,
     apply: (f, entry) => {
       if (entry.level !== undefined) f.level = entry.level;
     },
-    async fetch(steam, f) {
-      try {
-        return { level: await steam.steamLevel(f.id) };
-      } catch (error) {
-        return quiet(`steam level ${f.id}`, isAuthError(error) ? { level: undefined } : undefined)(error);
-      }
-    }
+    fetch: async (steam, f) => ({ level: await steam.steamLevel(f.id) })
   };
 }
 
-const SOURCES = [scoresSource, playtimeSource, achievementsSource, topGamesSource, playersSource, levelSource];
+const SOURCES = [gameInfoSource, playtimeSource, achievementsSource, topGamesSource, playersSource, levelSource];
 
 class Enrichment {
   constructor({ dir, notify }) {
@@ -494,21 +447,20 @@ class Enrichment {
         onError: this.notify
       });
       await cache.load();
-      this.active.push({ source, cache });
+      this.active.push({ source, cache, retryAt: new Map(), pausedUntil: 0 });
     }
   }
 
   async stop() {
-    for (const { cache } of this.active) {
-      await cache.save().catch(() => {});
-      cache.clear();
-    }
+    for (const { cache } of this.active) await cache.save();
     this.active = [];
   }
 
   apply(friends) {
+    const now = Date.now();
     const pending = [];
-    for (const { source, cache } of this.active) {
+    for (const slot of this.active) {
+      const { source, cache, retryAt } = slot;
       const jobs = new Map();
       for (const friend of friends) {
         const key = source.key(friend);
@@ -519,42 +471,68 @@ class Enrichment {
           source.apply(friend, entry);
           if (source.fresh ? source.fresh(entry, cache, friend) : !cache.isStale(entry)) continue;
         }
-        if (!jobs.has(key)) jobs.set(key, friend);
+        if (now >= Math.max(slot.pausedUntil, retryAt.get(key) || 0) && !jobs.has(key)) jobs.set(key, friend);
       }
-      if (jobs.size) pending.push({ source, cache, jobs });
+      if (jobs.size) pending.push({ slot, jobs });
     }
     return pending;
   }
 
-  async refresh(pending, steam) {
+  refresh(pending, steam) {
     const shared = sharedOwnedGames(steam, this.active.some(a => a.source.appInfo));
-    const moments = [];
-    const counts = await Promise.all(pending.map(job => this.fetchJobs(job, shared, moments)));
-    return { changed: counts.some(Boolean), moments };
+    return pending.map(job => this.fetchJobs(job, shared));
   }
 
-  async fetchJobs({ source, cache, jobs }, steam, moments) {
-    let updated = 0;
+  async fetchJobs({ slot, jobs }, steam) {
+    const { source, cache } = slot;
+    const moments = [];
+    let changed = false;
     for (const batch of chunk([...jobs], source.concurrency)) {
-      const results = await Promise.allSettled(
-        batch.map(async ([key, friend]) => ({ key, friend, entry: await source.fetch(steam, friend) }))
-      );
-      for (const result of results) {
-        if (result.status !== "fulfilled" || result.value.entry === undefined) continue;
-        const { key, friend, entry } = result.value;
+      if (Date.now() < slot.pausedUntil) break;
+      await Promise.all(batch.map(async ([key, friend]) => {
+        const entry = await this.fetchEntry(slot, key, friend, steam);
+        if (!entry) return;
         const prev = source.moments && cache.entries.get(key);
         if (prev) moments.push(...source.moments(prev, entry, friend));
         cache.set(key, entry);
-        updated++;
-      }
+        changed = true;
+      }));
     }
     await cache.maybePersist();
-    return updated;
+    return { changed, moments };
+  }
+
+  async fetchEntry(slot, key, friend, steam) {
+    const { source, retryAt } = slot;
+    try {
+      const entry = await source.fetch(steam, friend);
+      retryAt.delete(key);
+      return entry;
+    } catch (error) {
+      const status = error.response?.status;
+      if ((source.deniedOn || DENIED).includes(status)) return source.denied;
+      console.warn(`[MMM-SteamFriends] ${source.label} ${key}:`, error.message);
+      retryAt.set(key, Date.now() + RETRY_MS);
+      if (status === 429) slot.pausedUntil = Date.now() + RETRY_MS;
+      return null;
+    }
   }
 }
 
+const UNRANKED = 1e9;
+
+async function wishlistDeals(steam, { steamId, wishlist: { country, max } }) {
+  const wanted = await steam.wishlist(steamId);
+  if (!wanted.length) console.warn("[MMM-SteamFriends] Steam returned no wishlist: it is empty, or your game details are not public");
+  const rank = new Map(wanted.map(w => [String(w.appid), w.priority || UNRANKED]));
+  const deals = (await steam.storeItems([...rank.keys()], country))
+    .filter(i => i.pct && i.price)
+    .sort((a, b) => rank.get(a.gameId) - rank.get(b.gameId) || b.pct - a.pct);
+  return { total: deals.length, deals: deals.slice(0, max).map(({ gameId, name, art, pct, price, until }) => ({ gameId, name, art, pct, price, until })) };
+}
+
 const FRIENDS_PER_REQUEST = 100;
-const MAX_CONSECUTIVE_ERRORS = 5;
+const DEALS_INTERVAL_MS = 6 * HOUR_MS;
 
 class FriendFeed {
   constructor({ dir, notify }) {
@@ -566,6 +544,7 @@ class FriendFeed {
     this.suspended = false;
     this.inFlight = false;
     this.refreshing = false;
+    this.anniversaryDay = null;
   }
 
   async start(config, steam) {
@@ -575,13 +554,16 @@ class FriendFeed {
       steam,
       allowlist: config.friendAllowlist?.length ? new Set(config.friendAllowlist) : null,
       moments: config.moments?.enabled ? config.moments : null,
-      anniversaryDay: null,
       friends: [],
       lastPayload: null,
+      lastActivity: null,
       lastChangeTime: Date.now(),
       lastOk: 0,
       errorCount: 0,
-      suspended: false
+      problem: null,
+      status: null,
+      deals: null,
+      dealsAt: 0
     });
     await this.enrichment.start(config);
     await this.poll();
@@ -602,9 +584,15 @@ class FriendFeed {
   async resume() {
     this.suspended = false;
     if (this.timer || !this.config) return;
-    await this.poll();
+    if (Date.now() - this.lastOk >= this.config.updateInterval) await this.poll();
     this.schedule();
-    console.log("[MMM-SteamFriends] Polling resumed");
+  }
+
+  replay() {
+    if (this.lastPayload) this.notify("FRIENDS_UPDATE", this.friends);
+    if (this.status) this.notify("POLL_STATUS", this.status);
+    if (this.deals) this.notify("DEALS", this.deals);
+    return this.resume();
   }
 
   cancel() {
@@ -615,38 +603,35 @@ class FriendFeed {
   }
 
   schedule() {
+    if (this.suspended || !this.config) return;
     const interval = nextInterval({
-      base: this.config.updateInterval || 60000,
+      base: this.config.updateInterval,
       errorCount: this.errorCount,
       sinceChange: Date.now() - this.lastChangeTime
     });
     this.cancel();
-    this.notify("POLL_STATUS", { lastOk: this.lastOk, nextIn: interval, ok: this.errorCount === 0 });
+    this.status = { lastOk: this.lastOk, nextIn: interval, ok: this.errorCount === 0, problem: this.problem };
+    this.notify("POLL_STATUS", this.status);
     this.timer = setTimeout(async () => {
       await this.poll();
-      if (!this.suspended && this.config) this.schedule();
+      this.schedule();
     }, interval);
   }
 
   async poll() {
-    if (this.inFlight) return console.log("[MMM-SteamFriends] Fetch already in progress, skipping");
+    if (this.inFlight) return;
     this.inFlight = true;
+    this.checkDeals();
+    const { config, steam, allowlist } = this;
     try {
-      const all = await this.steam.friendList(this.config.steamId);
-      const list = this.allowlist ? all?.filter(f => this.allowlist.has(f.steamid)) : all;
-      const ids = list?.map(f => f.steamid);
-      if (!ids?.length) {
-        if (ids) console.log("[MMM-SteamFriends] No friends found");
-        this.markOk();
-        return this.publish([]);
-      }
+      const all = await steam.friendList(config.steamId);
+      const list = allowlist ? all.filter(f => allowlist.has(f.steamid)) : all;
+      const batches = await Promise.all(chunk(list.map(f => f.steamid), FRIENDS_PER_REQUEST).map(ids => steam.players(ids)));
+      if (this.config !== config) return;
+      const friends = batches.flat().map(p => toFriend(p, config));
+      if (list.length && !friends.length) throw new Error("Steam sent no players");
+      Object.assign(this, { errorCount: 0, problem: null, lastOk: Date.now() });
 
-      const results = await Promise.allSettled(chunk(ids, FRIENDS_PER_REQUEST).map(batch => this.steam.players(batch)));
-      const failed = results.filter(r => r.status === "rejected").length;
-      if (failed) throw new Error(`${failed}/${results.length} player requests failed`);
-      this.markOk();
-
-      const friends = results.flatMap(r => r.value.map(p => toFriend(p, this.config)));
       const ended = this.sessions.apply(friends);
       const pending = this.enrichment.apply(friends);
       this.publish(friends);
@@ -654,16 +639,26 @@ class FriendFeed {
       if (pending.length && !this.refreshing) this.refresh(pending);
     } catch (error) {
       this.errorCount++;
-      console.error(`[MMM-SteamFriends] Fetch error (${this.errorCount}/${MAX_CONSECUTIVE_ERRORS}):`, error.message);
-      this.notify("ERROR", { context: "fetchFriends", message: error.message, timestamp: Date.now() });
+      this.problem = error.response?.status ?? (error.code ? "network" : "reply");
+      console.error(`[MMM-SteamFriends] Fetch error (${this.errorCount} in a row):`, error.message);
     } finally {
       this.inFlight = false;
     }
   }
 
-  markOk() {
-    this.errorCount = 0;
-    this.lastOk = Date.now();
+  async checkDeals() {
+    const { config, steam } = this;
+    if (!config.wishlist.enabled || Date.now() < this.dealsAt) return;
+    this.dealsAt = Date.now() + RETRY_MS;
+    try {
+      const deals = await wishlistDeals(steam, config);
+      if (this.config !== config) return;
+      this.dealsAt = Date.now() + DEALS_INTERVAL_MS;
+      this.deals = deals;
+      this.notify("DEALS", deals);
+    } catch (error) {
+      console.warn("[MMM-SteamFriends] Wishlist:", error.message);
+    }
   }
 
   publish(friends) {
@@ -671,8 +666,10 @@ class FriendFeed {
     friends.sort(compareFriends(this.config.sortFriends));
     const payload = JSON.stringify(friends);
     if (payload === this.lastPayload) return;
-    this.lastChangeTime = Date.now();
     this.lastPayload = payload;
+    const activity = friends.map(f => `${f.id}:${f.status}:${f.gameId}`).sort().join();
+    if (activity !== this.lastActivity) this.lastChangeTime = Date.now();
+    this.lastActivity = activity;
     this.notify("FRIENDS_UPDATE", friends);
   }
 
@@ -708,15 +705,18 @@ class FriendFeed {
   }
 
   async refresh(pending) {
+    const { config } = this;
     this.refreshing = true;
     try {
-      const { changed, moments } = await this.enrichment.refresh(pending, this.steam);
-      if (!this.config) return;
-      if (changed) {
-        this.enrichment.apply(this.friends);
-        this.publish(this.friends);
-      }
-      this.emit(moments);
+      await Promise.all(this.enrichment.refresh(pending, this.steam).map(async job => {
+        const { changed, moments } = await job;
+        if (this.config !== config) return;
+        if (changed) {
+          this.enrichment.apply(this.friends);
+          this.publish(this.friends);
+        }
+        this.emit(moments);
+      }));
     } catch (error) {
       console.error("[MMM-SteamFriends] Enrichment error:", error.message);
     } finally {

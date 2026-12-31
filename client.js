@@ -1,4 +1,6 @@
-const CAROUSEL_CLASSES = ["carousel-active", "carousel-flip-out", "carousel-flip-mid", "carousel-flip-in"];
+(() => {
+const ACCENTS = { cyan: "#00c8ff", green: "#00e676", violet: "#a78bfa", amber: "#ffb300" };
+const FLIP_CLASSES = ["carousel-flip-out", "carousel-flip-mid", "carousel-flip-in"];
 const MAX_SLIDES = 4;
 
 class TopGamesCarousel {
@@ -9,12 +11,8 @@ class TopGamesCarousel {
     this.transitionSpeed = settings?.transitionSpeed ?? 400;
     this.capsuleUrl = capsuleUrl;
     this.states = new Map();
-    this.timers = new Set();
     this.clock = null;
-  }
-
-  static waitTicks(cycleInterval, rotateInterval) {
-    return Math.max(1, Math.round(cycleInterval / rotateInterval));
+    this.paused = false;
   }
 
   static alignTicks(reference, waitTicks) {
@@ -24,15 +22,12 @@ class TopGamesCarousel {
   }
 
   static buildSlides(friend) {
-    const current = String(friend.gameId);
-    const others = friend.topGames
-      .filter(g => String(g.gameId) !== current)
-      .map(g => ({ id: String(g.gameId), name: g.name }));
-    return [{ id: current, name: friend.game }, ...others].slice(0, MAX_SLIDES);
+    const { gameId, game: name, art, topGames } = friend;
+    return [{ gameId, name, art }, ...topGames.filter(g => g.gameId !== String(gameId))].slice(0, MAX_SLIDES);
   }
 
   get waitTicks() {
-    return TopGamesCarousel.waitTicks(this.cycleInterval, this.rotateInterval);
+    return Math.max(1, Math.round(this.cycleInterval / this.rotateInterval));
   }
 
   attach(friend, wrapper) {
@@ -46,43 +41,49 @@ class TopGamesCarousel {
     if (slides.length < 2) return;
 
     const reference = this.states.values().next().value;
-    wrapper.classList.add("carousel-active");
     const state = {
       slides,
       slideIndex: 0,
       ticksRemaining: TopGamesCarousel.alignTicks(reference, this.waitTicks),
       wrapper,
-      pendingFlip: null
+      timer: null
     };
     this.states.set(friend.id, state);
     this.preloadNext(state);
-    this.resume();
+    this.startClock();
   }
 
   stop(friendId) {
     const state = this.states.get(friendId);
     if (!state) return;
-    clearTimeout(state.pendingFlip);
-    state.wrapper.classList.remove(...CAROUSEL_CLASSES);
+    clearTimeout(state.timer);
     this.states.delete(friendId);
     if (this.states.size === 0) this.stopClock();
   }
 
   reset() {
-    this.pause();
-    this.states.forEach(state => state.wrapper.classList.remove(...CAROUSEL_CLASSES));
+    this.states.forEach(state => clearTimeout(state.timer));
     this.states.clear();
-  }
-
-  pause() {
-    this.states.forEach(state => clearTimeout(state.pendingFlip));
-    this.timers.forEach(clearTimeout);
-    this.timers.clear();
     this.stopClock();
   }
 
+  pause() {
+    this.paused = true;
+    this.stopClock();
+    this.states.forEach(state => {
+      clearTimeout(state.timer);
+      const img = this.show(state);
+      img?.classList.remove(...FLIP_CLASSES);
+    });
+  }
+
   resume() {
-    if (this.states.size && !this.clock) this.clock = setInterval(() => this.tick(), this.rotateInterval);
+    this.paused = false;
+    this.startClock();
+  }
+
+  startClock() {
+    if (this.states.size && !this.clock && !this.paused) this.clock = setInterval(() => this.tick(), this.rotateInterval);
   }
 
   stopClock() {
@@ -92,6 +93,7 @@ class TopGamesCarousel {
 
   tick() {
     this.states.forEach(state => {
+      if (state.slides.length < 2) return;
       if (state.ticksRemaining > 0) {
         state.ticksRemaining--;
         return;
@@ -104,52 +106,60 @@ class TopGamesCarousel {
   }
 
   preloadNext(state) {
-    const url = this.capsuleUrl(state.slides[(state.slideIndex + 1) % state.slides.length].id);
-    if (url) new Image().src = url;
+    const slide = state.slides[(state.slideIndex + 1) % state.slides.length];
+    if (slide === state.slides[0]) return;
+    const probe = new Image();
+    probe.onerror = () => {
+      state.slides = state.slides.filter(s => s !== slide);
+      this.preloadNext(state);
+    };
+    probe.src = this.capsuleUrl(slide);
+  }
+
+  show({ wrapper, slides, slideIndex }) {
+    const img = wrapper.querySelector(".game-capsule");
+    const url = this.capsuleUrl(slides[slideIndex]);
+    if (!img || !url) return null;
+    if (img.src !== url) img.src = url;
+    img.alt = img.title = slides[slideIndex].name ?? "";
+    wrapper.classList.toggle("carousel-top-game", slideIndex !== 0);
+    return img;
   }
 
   flip(state) {
     const img = state.wrapper.querySelector(".game-capsule");
-    const slide = state.slides[state.slideIndex];
-    const url = this.capsuleUrl(slide.id);
-    if (!img || !url) return;
+    if (!img) return;
 
     const half = Math.round(this.transitionSpeed / 2);
     img.classList.remove("carousel-flip-in");
     img.classList.add("carousel-flip-out");
 
-    clearTimeout(state.pendingFlip);
-    state.pendingFlip = setTimeout(() => {
-      img.src = url;
-      img.alt = img.title = slide.name ?? "";
-      state.wrapper.classList.toggle("carousel-top-game", state.slideIndex !== 0);
-
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      this.show(state);
       img.classList.remove("carousel-flip-out");
       img.classList.add("carousel-flip-mid");
       void img.offsetWidth;
       img.classList.remove("carousel-flip-mid");
       img.classList.add("carousel-flip-in");
 
-      const timer = setTimeout(() => {
-        this.timers.delete(timer);
-        img.classList.remove("carousel-flip-in");
-      }, half);
-      this.timers.add(timer);
+      state.timer = setTimeout(() => img.classList.remove("carousel-flip-in"), half);
     }, half);
   }
 }
 
 const AVATAR_HOSTS = ["avatars.steamstatic.com", "steamcdn-a.akamaihd.net", "avatars.akamai.steamstatic.com"];
 const PLATFORM_ICONS = { pc: "pc.svg", web: "web.svg", mobile: "steam.svg", deck: "deck.svg" };
-const STATUS_CLASSES = { Online: "online", Away: "away", Busy: "busy", Snooze: "snooze" };
-const TIMINGS = { SLIDE_OUT: 400, FADE_OUT: 300, SWEEP: 1400, REORDER: 440 };
+const STATUS_CLASSES = { Online: "online", Away: "away", Busy: "busy", Snooze: "snooze", "Looking to trade": "online", "Looking to play": "online" };
+const TIMINGS = { SWEEP: 1400, REORDER: 440 };
 const NEW_BADGE_MS = 60000;
 const EASE = "cubic-bezier(.2,.7,.2,1)";
 
 const isOffline = (friend) => !friend.inGame && friend.status === "Offline";
 const isFresh = (friend, now) => Boolean(friend.started && friend.since && now - friend.since < NEW_BADGE_MS);
 
-function gameCapsuleUrl(gameId, size) {
+function gameCapsuleUrl({ gameId, art }, size) {
+  if (art?.[size]) return art[size];
   if (!gameId || !/^\d+$/.test(String(gameId))) return null;
   const file = size === "large" ? "header.jpg" : "capsule_231x87.jpg";
   return `https://cdn.akamai.steamstatic.com/steam/apps/${gameId}/${file}`;
@@ -172,10 +182,7 @@ function sanitizeCountryCode(code) {
 }
 
 function formatPlaytime(minutes) {
-  const hours = Math.round(minutes / 60);
-  if (hours < 1000) return `${hours}h`;
-  const k = hours / 1000;
-  return `${k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}kh`;
+  return `${formatCount(Math.round(minutes / 60))}h`;
 }
 
 function formatCount(n) {
@@ -213,7 +220,7 @@ function subText(friend, now, showTimer) {
 function gameCellKey(friend) {
   return JSON.stringify([
     friend.game, friend.gameId, friend.gameScore, friend.gamePlaytime,
-    friend.achievementPct, friend.platform, friend.inGame, friend.joinable, (friend.topGames || []).map(g => g.gameId)
+    friend.achievementPct, friend.platform, friend.inGame, friend.joinable, friend.art, friend.topGames
   ]);
 }
 
@@ -221,14 +228,12 @@ function visibleFriends(allFriends, { collapseOffline, recentOffline, maxFriends
   const friends = hideOffline ? allFriends.filter(f => !isOffline(f)) : allFriends;
   const offline = friends.filter(isOffline);
   const collapsible = collapseOffline && offline.length > recentOffline;
-  let list = friends;
-  if (collapsible && !expanded) {
-    const recent = new Set([...offline].sort((a, b) => (b.lastLogOff || 0) - (a.lastLogOff || 0)).slice(0, recentOffline));
-    list = friends.filter(f => !isOffline(f) || recent.has(f));
-  }
-  const shown = list.slice(0, maxFriends);
-  const hidden = collapsible && !expanded ? offline.length - shown.filter(isOffline).length : 0;
-  return { shown, hidden, collapsible };
+  const recent = new Set(collapsible ? [...offline].sort((a, b) => (b.lastLogOff || 0) - (a.lastLogOff || 0)).slice(0, recentOffline) : offline);
+  const folded = friends.filter(f => !isOffline(f) || recent.has(f)).slice(0, maxFriends);
+  const kept = new Set(folded);
+  const hidden = friends.filter(f => !kept.has(f) && (collapsible || !isOffline(f)));
+  const label = !hidden.length ? "" : expanded ? "Show fewer" : `+${hidden.length} more${hidden.every(isOffline) ? " offline" : ""}`;
+  return { shown: expanded && hidden.length ? friends : folded, label };
 }
 
 function el(tag, props = {}, children = []) {
@@ -242,7 +247,7 @@ class FriendRows {
     this.config = config;
     this.carousel = new TopGamesCarousel({
       settings: config.topGames,
-      capsuleUrl: (gameId) => gameCapsuleUrl(gameId, config.gameCapsuleSize)
+      capsuleUrl: (game) => gameCapsuleUrl(game, config.gameCapsuleSize)
     });
     this.iconUrl = iconUrl;
     this.later = later;
@@ -261,23 +266,24 @@ class FriendRows {
     this.summary = null;
     this.tbody = tbody;
     this.friends = friends;
-    const { shown, hidden, collapsible } = visibleFriends(friends, this.config, this.expanded);
+    const { shown, label } = visibleFriends(friends, this.config, this.expanded);
     this.order = shown.map(f => f.id);
-    shown.forEach(friend => {
-      const row = this.buildRow(friend);
-      this.rows.set(friend.id, { row, friend, cellKey: gameCellKey(friend) });
-      tbody.appendChild(row);
-    });
-    this.syncSummary(hidden, collapsible);
+    shown.forEach(friend => tbody.append(this.addRow(friend).row));
+    this.syncSummary(label);
+  }
+
+  addRow(friend) {
+    const entry = { row: this.buildRow(friend), friend, cellKey: gameCellKey(friend) };
+    this.rows.set(friend.id, entry);
+    return entry;
   }
 
   reconcile(tbody, friends, previousIds) {
     const anim = this.config.animations;
-    this.tbody = tbody;
     this.friends = friends;
-    const { shown, hidden, collapsible } = visibleFriends(friends, this.config, this.expanded);
-    const shownIds = new Set(shown.map(f => f.id));
+    const { shown, label } = visibleFriends(friends, this.config, this.expanded);
     const order = shown.map(f => f.id);
+    const shownIds = new Set(order);
     const reordered = order.length !== this.order.length || order.some((id, i) => id !== this.order[i]);
     const before = anim.enabled && reordered ? this.measure() : null;
     this.order = order;
@@ -290,51 +296,42 @@ class FriendRows {
       this.later(() => {
         row.remove();
         this.leaving.delete(row);
-      }, slide
-        ? anim.slideOutDuration ?? TIMINGS.SLIDE_OUT
-        : anim.fadeOutDuration ?? TIMINGS.FADE_OUT);
+      }, slide ? anim.slideOutDuration : anim.fadeOutDuration);
       this.carousel.stop(id);
       this.rows.delete(id);
     }
 
     shown.forEach((friend, index) => {
       let entry = this.rows.get(friend.id);
-      const created = !entry;
-
-      if (created) {
-        const row = this.buildRow(friend);
-        const arrived = !previousIds.has(friend.id) && (friend.status === "Online" || friend.inGame);
-        row.classList.add(anim.enabled && anim.slideInOnline && arrived ? "slide-in" : "fade-in");
-        entry = { row, friend, cellKey: gameCellKey(friend) };
-        this.rows.set(friend.id, entry);
-      } else {
+      if (entry) {
         this.patch(entry, friend);
+      } else {
+        entry = this.addRow(friend);
+        const arrived = !previousIds.has(friend.id) && (friend.status === "Online" || friend.inGame);
+        entry.row.classList.add(anim.enabled && anim.slideInOnline && arrived ? "slide-in" : "fade-in");
       }
 
       if (tbody.children[index] !== entry.row) tbody.insertBefore(entry.row, tbody.children[index] || null);
     });
 
-    this.syncSummary(hidden, collapsible);
+    this.syncSummary(label);
     if (before) this.flip(before);
   }
 
   measure() {
-    const tops = new Map();
-    this.rows.forEach(({ row }, id) => tops.set(id, row.getBoundingClientRect().top));
-    return tops;
+    return new Map([...this.rows].map(([id, { row }]) => [id, row.offsetTop]));
   }
 
   flip(before) {
-    const moves = [];
+    const after = this.measure();
     before.forEach((top, id) => {
-      const row = this.rows.get(id)?.row;
-      const delta = row && top - row.getBoundingClientRect().top;
-      if (Math.abs(delta) >= 1) moves.push([row, delta]);
+      const delta = top - after.get(id);
+      if (!delta) return;
+      this.rows.get(id).row.animate(
+        [{ transform: `translateY(${delta}px)` }, { transform: "none" }],
+        { duration: TIMINGS.REORDER, easing: EASE }
+      );
     });
-    moves.forEach(([row, delta]) => row.animate(
-      [{ transform: `translateY(${delta}px)` }, { transform: "none" }],
-      { duration: TIMINGS.REORDER, easing: EASE }
-    ));
   }
 
   suspend() {
@@ -348,41 +345,38 @@ class FriendRows {
     this.carousel.resume();
   }
 
-  syncSummary(hidden, collapsible) {
-    if (!hidden && !(this.expanded && collapsible)) {
+  syncSummary(label) {
+    if (!label) {
       this.summary?.remove();
       this.summary = null;
       return;
     }
     if (!this.summary) {
-      const cell = el("td", { colSpan: 5 });
-      this.summary = el("tr", { className: "more-row" }, [cell]);
+      this.summary = el("tr", { className: "more-row" }, [el("td", { colSpan: 7 })]);
       this.summary.onclick = () => {
         this.expanded = !this.expanded;
         this.reconcile(this.tbody, this.friends, new Set(this.friends.map(f => f.id)));
       };
     }
-    this.summary.firstChild.textContent = this.expanded ? "Show fewer" : `+${hidden} more offline`;
+    this.summary.firstChild.textContent = label;
     this.tbody.appendChild(this.summary);
   }
 
   refreshTimes() {
-    const now = Date.now();
-    this.rows.forEach(({ row, friend }) => {
-      this.setSub(row, friend, now);
-      this.setBadge(row, friend, now);
-    });
+    this.rows.forEach(({ row, friend }) => this.sync(row, friend));
   }
 
-  setSub(row, friend, now) {
+  sync(row, friend) {
+    const now = Date.now();
+    const anim = this.config.animations;
     const sub = row.querySelector(".sub");
     const text = subText(friend, now, this.config.showSessionTimer);
-    if (sub && sub.textContent !== text) sub.textContent = text;
-  }
-
-  setBadge(row, friend, now) {
-    const tag = row.querySelector(".tag-new");
-    if (tag) tag.hidden = !isFresh(friend, now);
+    if (sub.textContent !== text) sub.textContent = text;
+    row.querySelector(".tag-new").hidden = !isFresh(friend, now);
+    row.querySelector(".status-indicator").className = `status-indicator ${statusClass(friend)}`;
+    row.classList.toggle("ingame", friend.inGame);
+    row.classList.toggle("gaming-pulse", Boolean(friend.inGame && anim.enabled && anim.gamingPulse));
+    row.classList.toggle("dim", Boolean(isOffline(friend) && this.config.dimOffline));
   }
 
   sweep(row) {
@@ -393,69 +387,38 @@ class FriendRows {
 
   patch(entry, friend) {
     const { row, friend: old } = entry;
-    const anim = this.config.animations;
     const cellKey = gameCellKey(friend);
-    const now = Date.now();
     entry.friend = friend;
 
-    const nameLink = row.querySelector(".name-link");
-    if (nameLink && friend.name !== old.name) nameLink.textContent = friend.name;
+    if (friend.name !== old.name) row.querySelector(".name-link").textContent = friend.name;
+    if (friend.country !== old.country) this.fillFlag(row.querySelector(".flag"), friend);
+    if (friend.avatar !== old.avatar) row.querySelector(".avatar img").src = sanitizeAvatarUrl(friend.avatar);
+    if (friend.level !== old.level && this.config.showSteamLevel) this.fillLevel(row.querySelector(".tag-level"), friend);
+    if (statusClass(friend) !== statusClass(old)) this.sweep(row);
 
-    const flag = row.querySelector(".country .flag");
-    if (flag && friend.country !== old.country) {
-      flag.className = `flag flag-${sanitizeCountryCode(friend.country)}`;
-      flag.title = (friend.country || "").toUpperCase();
-    }
-
-    if (friend.status !== old.status) {
-      const dot = row.querySelector(".status-indicator");
-      if (dot) dot.className = `status-indicator ${statusClass(friend)}`;
-      this.sweep(row);
-    }
-
-    const cell = row.querySelector(".game");
-    if (cell && cellKey !== entry.cellKey) {
+    if (cellKey !== entry.cellKey) {
       entry.cellKey = cellKey;
-      this.fillGameCell(cell, friend);
+      this.fillGameCell(row.querySelector(".game"), friend);
       if (friend.game) this.sweep(row);
     } else if (friend.gamePlayers !== old.gamePlayers) {
       const badge = row.querySelector(".game-players-badge");
       if (badge) this.fillPlayers(badge, friend);
     }
+    this.sync(row, friend);
+  }
 
-    if (friend.level !== old.level) {
-      const chip = row.querySelector(".tag-level");
-      if (chip) this.fillLevel(chip, friend);
-    }
-
-    if (friend.inGame !== old.inGame) {
-      row.classList.toggle("ingame", friend.inGame);
-      row.classList.toggle("gaming-pulse", Boolean(friend.inGame && anim.enabled && anim.gamingPulse));
-    }
-    row.classList.toggle("dim", Boolean(isOffline(friend) && this.config.dimOffline));
-
-    this.setSub(row, friend, now);
-    this.setBadge(row, friend, now);
+  fillFlag(flag, friend) {
+    const code = sanitizeCountryCode(friend.country);
+    flag.className = `flag flag-${code}`;
+    flag.title = code.toUpperCase();
+    return flag;
   }
 
   buildRow(friend) {
-    const anim = this.config.animations;
-    const now = Date.now();
-    const tr = el("tr", { className: `row ${friend.inGame ? "ingame" : ""}` });
-    if (friend.inGame && anim.enabled && anim.gamingPulse) tr.classList.add("gaming-pulse");
-    if (isOffline(friend) && this.config.dimOffline) tr.classList.add("dim");
-    tr.dataset.friendId = friend.id;
+    const tr = el("tr", { className: "row" });
     tr.addEventListener("animationend", (event) => {
-      if (event.target === tr && /^(fade|slide)In$/.test(event.animationName)) tr.classList.remove("fade-in", "slide-in");
+      if (event.target === tr && /^steam(Fade|Slide)In$/.test(event.animationName)) tr.classList.remove("fade-in", "slide-in");
     });
-
-    const flagCell = el("td", { className: "country" });
-    if (friend.country && friend.country !== "xx") {
-      flagCell.appendChild(el("span", {
-        className: `flag flag-${sanitizeCountryCode(friend.country)}`,
-        title: friend.country.toUpperCase()
-      }));
-    }
 
     const nameLink = el("a", {
       className: "name-link",
@@ -468,25 +431,23 @@ class FriendRows {
     const nameParts = [nameLink];
     if (this.config.showSteamLevel) nameParts.push(this.fillLevel(el("span", { className: "tag-level" }), friend));
     nameParts.push(badge);
-    const sub = el("div", { className: "sub" });
     const gameCell = el("td", { className: "game" });
     this.fillGameCell(gameCell, friend);
 
     tr.append(
-      el("td", { className: "status-cell" }, [el("span", { className: `status-indicator ${statusClass(friend)}` })]),
-      el("td", { className: "avatar" }, [el("img", { src: sanitizeAvatarUrl(friend.avatar), alt: friend.name })]),
-      flagCell,
-      el("td", { className: "name" }, [el("div", { className: "name-line" }, nameParts), sub]),
+      el("td", { className: "status-cell" }, [el("span", { className: "status-indicator" })]),
+      el("td", { className: "avatar" }, [el("img", { src: sanitizeAvatarUrl(friend.avatar), alt: "" })]),
+      el("td", { className: "country" }, [this.fillFlag(el("span"), friend)]),
+      el("td", { className: "name" }, [el("div", { className: "name-line" }, nameParts), el("div", { className: "sub" })]),
       gameCell
     );
-    this.setSub(tr, friend, now);
-    this.setBadge(tr, friend, now);
+    this.sync(tr, friend);
     return tr;
   }
 
   fillGameCell(cell, friend) {
     cell.replaceChildren();
-    const hasCapsule = this.config.showGameCapsule && friend.gameId && this.capsuleUrl(friend.gameId);
+    const hasCapsule = this.config.showGameCapsule && friend.gameId && this.capsuleUrl(friend);
     cell.classList.toggle("game-capsule-cell", Boolean(hasCapsule));
 
     if (friend.inGame) {
@@ -499,8 +460,8 @@ class FriendRows {
     this.carousel.attach(friend, wrapper);
   }
 
-  capsuleUrl(gameId) {
-    return gameCapsuleUrl(gameId, this.config.gameCapsuleSize);
+  capsuleUrl(game) {
+    return gameCapsuleUrl(game, this.config.gameCapsuleSize);
   }
 
   buildGameWrapper(friend) {
@@ -515,7 +476,7 @@ class FriendRows {
       : wrapper;
 
     if (this.config.showGameCapsule && friend.gameId) {
-      const url = this.capsuleUrl(friend.gameId);
+      const url = this.capsuleUrl(friend);
       target.appendChild(url ? this.buildCapsule(friend, url, target) : this.buildCapsuleText(friend.game));
     } else {
       target.appendChild(el("span", { className: "game-text", textContent: friend.game }));
@@ -611,12 +572,13 @@ class FriendRows {
 const STEAM_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"/></svg>';
 const TICKER_INTERVAL = 4500;
 const LIVE_INTERVAL = 10000;
+const DEAL_INTERVAL = 8000;
 const STALE_AFTER_FACTOR = 2;
 const STALE_GRACE_MS = 15000;
 const ROLL_MS = 380;
-const ROLL_EASE = "cubic-bezier(.2,.7,.2,1)";
 const MOMENT_TICKS = 2;
 const MAX_MOMENTS = 8;
+const PROBLEMS = { 401: "Check key / list privacy", 403: "Steam key rejected", network: "No connection · retrying" };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -637,6 +599,13 @@ function momentText(m) {
   }
 }
 
+function dealText({ until }, total, now) {
+  const left = until * 1000 - now;
+  const end = !until ? "" : left < 86400000 ? ` · ends in ${formatDuration(left)}`
+    : ` · until ${new Date(until * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+  return `On your wishlist${end}${total > 1 ? ` · ${total} on sale` : ""}`;
+}
+
 function countFriends(friends) {
   const counts = { ingame: 0, online: 0, offline: 0 };
   friends.forEach(f => {
@@ -651,7 +620,7 @@ function tickerItems(friends) {
   const games = new Map();
   friends.filter(f => f.inGame && f.game).forEach(f => games.set(f.game, (games.get(f.game) || 0) + 1));
   const items = [...games].map(([game, n]) => `${game} · ${n} ${n > 1 ? "friends" : "friend"}`);
-  return items.length ? items : ["Nobody is playing right now"];
+  return items.length ? items : [friends.length ? "Nobody is playing right now" : ""];
 }
 
 function connectionState(status, now) {
@@ -661,17 +630,10 @@ function connectionState(status, now) {
 }
 
 function liveText(conn, status, now) {
-  if (conn === "error") return "API error · retrying";
+  if (conn === "error") return PROBLEMS[status.problem] || "API error · retrying";
   const age = Math.max(0, now - status.lastOk);
   const text = age < 60000 ? `${Math.max(1, Math.round(age / 1000))}s` : `${Math.round(age / 60000)}m`;
   return conn === "stale" ? `Stale · ${text}` : `Live · ${text}`;
-}
-
-function headerEl(tag, className, html) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (html !== undefined) node.innerHTML = html;
-  return node;
 }
 
 class Header {
@@ -690,52 +652,54 @@ class Header {
     this.moments = [];
     this.moment = null;
     this.momentTicks = 0;
+    this.wishlist = { deals: [], total: 0 };
+    this.dealIndex = 0;
   }
 
   build({ updateAvailable }) {
     this.stop();
     this.tickerText = "";
     this.tickerSlot = 0;
-    const root = headerEl("div", "steam-header");
-    const top = headerEl("div", "steam-header-top");
-    const title = headerEl("div", "steam-header-title");
-    this.icon = headerEl("span", "steam-icon", STEAM_ICON);
-    title.append(this.icon, headerEl("span", "", "STEAM FRIENDS"));
-    if (updateAvailable) {
-      const arrow = headerEl("a", "header-update-arrow", "⬆");
-      arrow.href = "https://github.com/th3pajay/MMM-SteamFriends";
-      arrow.target = "_blank";
-      arrow.title = "Update available";
-      title.appendChild(arrow);
-    }
-    top.appendChild(title);
-
     this.refs = {};
+    this.icon = el("span", { className: "steam-icon", innerHTML: STEAM_ICON });
+    const title = el("div", { className: "steam-header-title" }, [this.icon, el("span", { textContent: "STEAM FRIENDS" })]);
+    if (updateAvailable) {
+      title.append(el("a", {
+        className: "header-update-arrow",
+        href: "https://github.com/th3pajay/MMM-SteamFriends",
+        target: "_blank",
+        title: "Update available",
+        textContent: "⬆"
+      }));
+    }
+    const top = el("div", { className: "steam-header-top" }, [title]);
+
     if (this.config.showLiveDot) {
-      this.refs.live = headerEl("div", "steam-live");
-      this.refs.liveDot = headerEl("i", "steam-live-dot");
-      this.refs.liveText = headerEl("span");
-      this.refs.live.hidden = true;
-      this.refs.live.append(this.refs.liveDot, this.refs.liveText);
-      top.appendChild(this.refs.live);
+      this.refs.liveDot = el("i", { className: "steam-live-dot" });
+      this.refs.liveText = el("span");
+      this.refs.live = el("div", { className: "steam-live", hidden: true }, [this.refs.liveDot, this.refs.liveText]);
+      top.append(this.refs.live);
     }
 
-    const pills = headerEl("div", "steam-pills");
-    [["ingame", "In game"], ["online", "Online"], ["offline", "Offline"]].forEach(([key, label]) => {
-      const num = headerEl("b", "num");
-      this.refs[key] = num;
-      const pill = headerEl("div", "steam-pill");
+    const pills = [["ingame", "In game"], ["online", "Online"], ["offline", "Offline"]].map(([key, label]) => {
+      this.refs[key] = el("b");
+      const pill = el("div", { className: "steam-pill" }, [el("i"), el("small", { textContent: label }), this.refs[key]]);
       pill.dataset.k = key;
-      pill.append(headerEl("i"), headerEl("small", "", label), num);
-      pills.appendChild(pill);
+      return pill;
     });
 
-    this.refs.bar = headerEl("div", "steam-bar", "<i class=\"bar-online\"></i><i class=\"bar-ingame\"></i>");
-    root.append(top, pills, this.refs.bar);
+    this.refs.bar = el("div", { className: "steam-bar" }, [el("i", { className: "bar-online" }), el("i", { className: "bar-ingame" })]);
+    const root = el("div", { className: "steam-header" }, [top, el("div", { className: "steam-pills" }, pills), this.refs.bar]);
 
     if (this.config.showTicker || this.momentsOn) {
-      this.refs.ticker = headerEl("div", "steam-ticker", "<span></span><span></span>");
-      root.appendChild(this.refs.ticker);
+      this.refs.ticker = el("div", { className: "steam-ticker" }, [el("span"), el("span")]);
+      root.append(this.refs.ticker);
+    }
+
+    if (this.config.wishlist.enabled) {
+      this.refs.deal = el("a", { className: "steam-deal", target: "_blank", rel: "noopener noreferrer" });
+      root.append(this.refs.deal);
+      this.renderDeal();
     }
 
     this.update(this.friends);
@@ -745,18 +709,15 @@ class Header {
   }
 
   start() {
-    this.stopTimers();
+    this.stop();
     if (this.refs.ticker) this.timers.push(setInterval(() => this.tick(), TICKER_INTERVAL));
     if (this.refs.live) this.timers.push(setInterval(() => this.renderLive(false), LIVE_INTERVAL));
-  }
-
-  stopTimers() {
-    this.timers.forEach(clearInterval);
-    this.timers = [];
+    if (this.refs.deal) this.timers.push(setInterval(() => this.renderDeal(), DEAL_INTERVAL));
   }
 
   stop() {
-    this.stopTimers();
+    this.timers.forEach(clearInterval);
+    this.timers = [];
   }
 
   update(friends) {
@@ -783,16 +744,16 @@ class Header {
       return;
     }
     const dir = Number(text) > Number(previous) ? 1 : -1;
-    const out = headerEl("span", "", previous);
-    const incoming = headerEl("span", "", text);
+    const out = el("span", { textContent: previous });
+    const incoming = el("span", { textContent: text });
     node.replaceChildren(out, incoming);
     out.animate(
       [{ transform: "none", opacity: 1 }, { transform: `translateY(${-dir * 100}%)`, opacity: 0 }],
-      { duration: ROLL_MS, easing: ROLL_EASE, fill: "forwards" }
+      { duration: ROLL_MS, easing: EASE, fill: "forwards" }
     );
     incoming.animate(
       [{ transform: `translateY(${dir * 100}%)`, opacity: 0 }, { transform: "none", opacity: 1 }],
-      { duration: ROLL_MS, easing: ROLL_EASE, fill: "forwards" }
+      { duration: ROLL_MS, easing: EASE, fill: "forwards" }
     ).onfinish = () => { if (node.dataset.v === text) node.textContent = text; };
   }
 
@@ -830,12 +791,38 @@ class Header {
     }
     next.animate(
       [{ opacity: 0, transform: "translateY(7px)" }, { opacity: 1, transform: "none" }],
-      { duration: ROLL_MS + 40, easing: ROLL_EASE, fill: "forwards" }
+      { duration: ROLL_MS + 40, easing: EASE, fill: "forwards" }
     );
     current.animate(
       [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-7px)" }],
-      { duration: ROLL_MS + 40, easing: ROLL_EASE, fill: "forwards" }
+      { duration: ROLL_MS + 40, easing: EASE, fill: "forwards" }
     );
+  }
+
+  setDeals(wishlist) {
+    this.wishlist = wishlist;
+    this.dealIndex = 0;
+    this.renderDeal();
+  }
+
+  renderDeal() {
+    const { deal } = this.refs;
+    if (!deal) return;
+    const now = Date.now();
+    const deals = this.wishlist.deals.filter(d => !d.until || d.until * 1000 > now);
+    deal.hidden = !deals.length;
+    if (deal.hidden) return;
+    const d = deals[this.dealIndex++ % deals.length];
+    const img = el("img", { src: gameCapsuleUrl(d, "small"), alt: "" });
+    img.onerror = () => img.remove();
+    deal.href = `https://store.steampowered.com/app/${d.gameId}`;
+    deal.replaceChildren(
+      img,
+      el("div", {}, [el("b", { textContent: d.name }), el("small", { textContent: dealText(d, this.wishlist.total, now) })]),
+      el("i", { textContent: `-${d.pct}%` }),
+      el("strong", { textContent: d.price })
+    );
+    if (this.animate && deals.length > 1) deal.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ROLL_MS, easing: EASE });
   }
 
   setStatus(status) {
@@ -860,6 +847,8 @@ class Header {
   }
 }
 
+globalThis.SteamFriends = Object.assign(globalThis.SteamFriends || {}, { ACCENTS, FriendRows, Header, el });
 if (typeof module !== "undefined") {
-  module.exports = { TopGamesCarousel, FriendRows, Header, momentText, formatCount, levelHue, gameCapsuleUrl, sanitizeCountryCode, formatPlaytime, formatDuration, formatAgo, statusClass, gameCellKey, subText, visibleFriends, isFresh, countFriends, tickerItems, connectionState, liveText };
+  module.exports = { TopGamesCarousel, FriendRows, Header, momentText, formatCount, levelHue, gameCapsuleUrl, sanitizeCountryCode, formatPlaytime, formatDuration, formatAgo, statusClass, gameCellKey, subText, visibleFriends, isFresh, countFriends, tickerItems, connectionState, liveText, dealText };
 }
+})();
